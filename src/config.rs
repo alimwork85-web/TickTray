@@ -1,0 +1,282 @@
+// Settings in %APPDATA%\TickTray\config.json, same keys and rules as config.py (v0.3.4).
+use serde_json::{Map, Value, json};
+use std::{fs, io, path::PathBuf};
+use windows::{
+    Win32::{Globalization::GetUserDefaultUILanguage, System::Registry::*},
+    core::{HSTRING, w},
+};
+
+pub const APP_NAME: &str = "TickTray";
+pub const HARD_MAX_MINUTES: i64 = 10080;
+pub const NAME_MAX_CHARS: usize = 40;
+const RUN_KEY: windows::core::PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Config {
+    pub default_minutes: i64,
+    pub default_snooze_minutes: i64,
+    pub maximum_minutes: i64,
+    pub completion_sound: bool,
+    pub start_with_windows: bool,
+    pub last_custom_minutes: i64,
+    pub language: String,
+    pub timer_ends_at: Option<f64>,
+    pub timer_paused_remaining: Option<f64>,
+    pub timer_total: Option<i64>,
+    pub timer_name: String,
+}
+
+pub fn app_dir() -> PathBuf {
+    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    base.join(APP_NAME)
+}
+
+pub fn config_file() -> PathBuf {
+    app_dir().join("config.json")
+}
+
+/// Arabic when the Windows UI language is Arabic, English otherwise.
+pub fn system_language() -> String {
+    let lang_id = unsafe { GetUserDefaultUILanguage() };
+    if lang_id & 0x3FF == 0x01 { "ar" } else { "en" }.into()
+}
+
+/// A JSON number that is not a bool (serde_json keeps bools apart already).
+fn number(v: Option<&Value>) -> Option<f64> {
+    v.and_then(Value::as_f64)
+}
+
+fn as_int(v: Option<&Value>, default: i64, low: i64, high: i64) -> i64 {
+    // int() in Python truncates toward zero; `as` does the same and saturates.
+    number(v).map_or(default, |n| (n as i64).clamp(low, high))
+}
+
+/// A positive number (wall-clock seconds) or None.
+fn as_positive(v: Option<&Value>) -> Option<f64> {
+    number(v).filter(|n| *n > 0.0 && n.is_finite())
+}
+
+/// Python truthiness, as config.py uses bool(value).
+fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+    }
+}
+
+pub fn validate(raw: &Value) -> Config {
+    let empty = Map::new();
+    let m = raw.as_object().unwrap_or(&empty);
+    let maximum_minutes = as_int(m.get("maximumMinutes"), 1440, 1, HARD_MAX_MINUTES);
+    let minutes = |key, default: i64| as_int(m.get(key), default.min(maximum_minutes), 1, maximum_minutes);
+    let language = match m.get("language").and_then(Value::as_str) {
+        Some(l @ ("ar" | "en")) => l.to_string(),
+        _ => system_language(),
+    };
+    Config {
+        default_minutes: minutes("defaultMinutes", 20),
+        default_snooze_minutes: minutes("defaultSnoozeMinutes", 5),
+        maximum_minutes,
+        completion_sound: m.get("completionSound").map_or(true, truthy),
+        start_with_windows: m.get("startWithWindows").is_some_and(truthy),
+        last_custom_minutes: minutes("lastCustomMinutes", 20),
+        language,
+        timer_ends_at: as_positive(m.get("timerEndsAt")),
+        timer_paused_remaining: as_positive(m.get("timerPausedRemaining")),
+        timer_total: as_positive(m.get("timerTotal")).map(|t| t as i64).filter(|t| *t > 0),
+        timer_name: m
+            .get("timerName")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .chars()
+            .take(NAME_MAX_CHARS)
+            .collect(),
+    }
+}
+
+impl Config {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "defaultMinutes": self.default_minutes,
+            "defaultSnoozeMinutes": self.default_snooze_minutes,
+            "maximumMinutes": self.maximum_minutes,
+            "completionSound": self.completion_sound,
+            "startWithWindows": self.start_with_windows,
+            "lastCustomMinutes": self.last_custom_minutes,
+            "language": self.language,
+            "timerEndsAt": self.timer_ends_at,
+            "timerPausedRemaining": self.timer_paused_remaining,
+            "timerTotal": self.timer_total,
+            "timerName": self.timer_name,
+        })
+    }
+}
+
+/// Unreadable or broken config.json falls back to defaults, like load_config().
+pub fn load() -> Config {
+    load_from(&config_file())
+}
+
+pub fn load_from(path: &PathBuf) -> Config {
+    match fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str::<Value>(text.trim_start_matches('\u{FEFF}')) {
+            Ok(v) => validate(&v),
+            Err(e) => {
+                crate::log::error(&format!("config.json unreadable, using defaults: {e}"));
+                validate(&Value::Null)
+            }
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => validate(&Value::Null),
+        Err(e) => {
+            crate::log::error(&format!("config.json unreadable, using defaults: {e}"));
+            validate(&Value::Null)
+        }
+    }
+}
+
+pub fn save(cfg: &Config) -> io::Result<()> {
+    save_to(cfg, &config_file())
+}
+
+/// Atomic write: config.json.tmp first, then replace.
+pub fn save_to(cfg: &Config, path: &PathBuf) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let checked = validate(&cfg.to_json());
+    let text = serde_json::to_string_pretty(&checked.to_json()).map_err(io::Error::other)?;
+    let mut tmp = path.clone().into_os_string();
+    tmp.push(".tmp");
+    fs::write(&tmp, text)?;
+    fs::rename(&tmp, path)
+}
+
+// ---- start with Windows (HKCU\...\Run) ----------------------------------------------------------------
+
+fn autostart_command() -> io::Result<String> {
+    Ok(format!("\"{}\"", std::env::current_exe()?.display()))
+}
+
+pub fn set_autostart(enabled: bool) -> io::Result<()> {
+    let name = HSTRING::from(APP_NAME);
+    let result = unsafe {
+        if enabled {
+            let mut data: Vec<u16> = autostart_command()?.encode_utf16().collect();
+            data.push(0);
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                RUN_KEY,
+                &name,
+                REG_SZ.0,
+                Some(data.as_ptr().cast()),
+                (data.len() * 2) as u32,
+            )
+        } else {
+            match RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, &name) {
+                e if e == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND => {
+                    windows::Win32::Foundation::ERROR_SUCCESS
+                }
+                e => e,
+            }
+        }
+    };
+    result.ok().map_err(io::Error::other)
+}
+
+pub fn get_autostart() -> bool {
+    let name = HSTRING::from(APP_NAME);
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, &name, RRF_RT_REG_SZ, None, None, None) }.is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_when_missing_or_not_an_object() {
+        for raw in [Value::Null, json!([1, 2]), json!("x")] {
+            let c = validate(&raw);
+            assert_eq!(c.default_minutes, 20);
+            assert_eq!(c.default_snooze_minutes, 5);
+            assert_eq!(c.maximum_minutes, 1440);
+            assert!(c.completion_sound);
+            assert!(!c.start_with_windows);
+            assert_eq!(c.timer_ends_at, None);
+            assert_eq!(c.timer_total, None);
+            assert_eq!(c.timer_name, "");
+        }
+    }
+
+    #[test]
+    fn clamps_like_config_py() {
+        let c = validate(&json!({
+            "maximumMinutes": 99999, "defaultMinutes": 0, "defaultSnoozeMinutes": 7.9,
+            "lastCustomMinutes": true, "completionSound": 0, "startWithWindows": "yes",
+            "language": "fr", "timerTotal": 0.5, "timerEndsAt": -3, "timerPausedRemaining": false,
+            "timerName": "x".repeat(50), "unknownKey": 1
+        }));
+        assert_eq!(c.maximum_minutes, HARD_MAX_MINUTES);
+        assert_eq!(c.default_minutes, 1);
+        assert_eq!(c.default_snooze_minutes, 7);
+        assert_eq!(c.last_custom_minutes, 20); // bool is not a number
+        assert!(!c.completion_sound);
+        assert!(c.start_with_windows);
+        assert!(c.language == "ar" || c.language == "en");
+        assert_eq!(c.timer_total, None);
+        assert_eq!(c.timer_ends_at, None);
+        assert_eq!(c.timer_paused_remaining, None);
+        assert_eq!(c.timer_name.chars().count(), 40);
+        assert!(c.to_json().get("unknownKey").is_none());
+    }
+
+    #[test]
+    fn defaults_shrink_to_a_small_maximum() {
+        let c = validate(&json!({"maximumMinutes": 3}));
+        assert_eq!((c.default_minutes, c.default_snooze_minutes, c.last_custom_minutes), (3, 3, 3));
+    }
+
+    #[test]
+    fn reads_a_v034_file_and_round_trips() {
+        // As written by the Python version (json.dump, indent=2, ensure_ascii=False).
+        let py = r#"{
+  "defaultMinutes": 25,
+  "defaultSnoozeMinutes": 5,
+  "maximumMinutes": 1440,
+  "completionSound": true,
+  "startWithWindows": false,
+  "lastCustomMinutes": 40,
+  "language": "ar",
+  "timerEndsAt": 1765400123.456789,
+  "timerPausedRemaining": null,
+  "timerTotal": 1500,
+  "timerName": "الشاي"
+}"#;
+        let dir = std::env::temp_dir().join(format!("ticktray-test-{}", std::process::id()));
+        let path = dir.join("config.json");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&path, py).unwrap();
+        let c = load_from(&path);
+        assert_eq!(c.default_minutes, 25);
+        assert_eq!(c.timer_ends_at, Some(1765400123.456789));
+        assert_eq!(c.timer_total, Some(1500));
+        assert_eq!(c.timer_name, "الشاي");
+        save_to(&c, &path).unwrap();
+        assert!(!dir.join("config.json.tmp").exists());
+        assert_eq!(load_from(&path), c);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn broken_file_gives_defaults() {
+        let dir = std::env::temp_dir().join(format!("ticktray-broken-{}", std::process::id()));
+        let path = dir.join("config.json");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&path, "{not json").unwrap();
+        assert_eq!(load_from(&path).default_minutes, 20);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
