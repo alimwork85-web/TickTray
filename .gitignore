@@ -7,3 +7,4 @@ config.json
 *.log
 PLAN.md
 AGENTS.md
+target/
