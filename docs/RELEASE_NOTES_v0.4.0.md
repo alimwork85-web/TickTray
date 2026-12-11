@@ -8,7 +8,7 @@ A full rewrite in Rust (edition 2024) with only two crates, `windows` and `serde
 - The tray menu follows the light/dark theme and runs right-to-left in Arabic, with a Quick times submenu (5/10/25/45).
 - The New Timer card has Duration and Until tabs, an optional name up to 40 characters, and a clock time such as `14:30` typed in Duration starts an until-timer; a time already past today means tomorrow.
 - The Settings card keeps the v0.3.4 look: default, snooze and maximum minutes, sound, start with Windows, and Arabic | English.
-- Cards scroll on short screens while Save/Start stay visible, and the whole app is usable from the keyboard.
+- Cards scroll on short screens while Save/Start stay visible; Tab, Enter and Esc work in the cards.
 - The completion pill appears above the taskbar with Snooze and Stop. It never takes the focus, so it shows during full-screen work and while Focus Assist is on. A silent Windows notification appears too; clicking it snoozes.
 - The chime is generated in memory with no sound files, repeats until Snooze or Stop, stops by itself after 60 seconds, and falls back to Windows' `Alarm01.wav`.
 - Ctrl+Alt+T, single instance, start with Windows, resync after sleep, re-adding the icon after an Explorer restart, and per-monitor DPI are all kept.
@@ -41,7 +41,7 @@ The EXE carries an Authenticode signature (SHA-256, timestamped) with a self-sig
 - تتبع قائمة منطقة الإشعارات الوضع الفاتح أو الداكن وتعمل من اليمين إلى اليسار في العربية، وفيها قائمة فرعية «أوقات سريعة» (5/10/25/45).
 - بطاقة «مؤقّت جديد» فيها تبويبا «مدة» و«حتى الساعة»، واسم اختياري حتى 40 حرفاً، ووقت مثل `14:30` تكتبه في «مدة» فيبدأ مؤقتاً حتى الساعة؛ وإن كان الوقت قد مضى اليوم فسيحسبه للغد.
 - تحتفظ بطاقة الإعدادات بمظهر v0.3.4: المدة الافتراضية ومدة التأجيل والحد الأقصى، والصوت، والتشغيل مع Windows، والعربية | English.
-- تُمرَّر البطاقات على الشاشات القصيرة مع بقاء «حفظ» و«ابدأ» ظاهرين، والتطبيق كله قابل للاستخدام من لوحة المفاتيح.
+- تُمرَّر البطاقات على الشاشات القصيرة مع بقاء «حفظ» و«ابدأ» ظاهرين، وتعمل Tab وEnter وEsc داخل البطاقات.
 - تظهر بطاقة الانتهاء فوق شريط المهام وفيها «تأجيل» و«إيقاف». لا تسحب التركيز أبداً، لذلك تظهر أثناء العمل بملء الشاشة ومع «تركيز المساعدة». ويظهر إشعار Windows صامت أيضاً؛ والنقر عليه يؤجّل.
 - تُولَّد النغمة في الذاكرة بلا ملفات صوت، وتتكرر حتى التأجيل أو الإيقاف، وتتوقف وحدها بعد 60 ثانية، وبديلها `Alarm01.wav` من Windows.
 - يبقى Ctrl+Alt+T، والنسخة الواحدة، والتشغيل مع Windows، وإعادة ضبط الوقت بعد النوم، وإعادة إضافة الأيقونة بعد إعادة تشغيل Explorer، ودقة كل شاشة.

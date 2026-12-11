@@ -44,7 +44,7 @@ Sometimes all you need is a quick timer: coffee on the stove, a break between wo
 - 💤 **After sleep**: the deadline is resynced on resume, so a long timer stays accurate.
 - 🪶 **Portable**: one `TickTray.exe`, about 320 KB, written in Rust with only `windows` and `serde_json`; no Python or Qt at run time.
 - 🧾 **Log and clear errors**: the log lives in `%APPDATA%\TickTray\TickTray.log`, with a clear message if TickTray cannot start or hits an unexpected error.
-- 🪟 **Short screens and keyboard**: cards scroll while Save/Start stay visible, and the whole app is usable from the keyboard.
+- 🪟 **Short screens**: cards scroll (mouse wheel, touchpad, scroll bar, arrow keys, Page Up/Down, Home/End) while Save/Start stay visible; Tab, Enter and Esc work in the cards.
 - ⏳ **Accurate**: time is computed from a fixed deadline, so it does not drift over long durations.
 
 ## What's new in 0.4.0
@@ -137,7 +137,7 @@ Released under the [MIT License](LICENSE): free to use, modify and share.
 - 💤 **بعد النوم**: يُعاد ضبط موعد الانتهاء عند الاستئناف، فيبقى المؤقت الطويل دقيقاً.
 - 🪶 **محمول**: ملف `TickTray.exe` واحد بنحو 320 KB، مكتوب بـ Rust بمكتبتين فقط `windows` و`serde_json`؛ بلا Python أو Qt عند التشغيل.
 - 🧾 **سجل ورسائل واضحة**: السجل في `%APPDATA%\TickTray\TickTray.log`، مع رسالة واضحة إذا تعذّر تشغيل TickTray أو حدث خطأ غير متوقع.
-- 🪟 **الشاشات القصيرة ولوحة المفاتيح**: تُمرَّر البطاقات مع بقاء «حفظ» و«ابدأ» ظاهرين دائماً، والتطبيق كله قابل للاستخدام من لوحة المفاتيح.
+- 🪟 **الشاشات القصيرة**: تُمرَّر البطاقات (عجلة الفأرة، لوحة اللمس، شريط التمرير، الأسهم، Page Up/Down، Home/End) مع بقاء «حفظ» و«ابدأ» ظاهرين دائماً، وتعمل Tab وEnter وEsc داخل البطاقات.
 - ⏳ **دقيق**: يحسب الوقت من موعد انتهاء ثابت، فلا يتراكم عليه انحراف مع طول المدة.
 
 ## الجديد في 0.4.0
