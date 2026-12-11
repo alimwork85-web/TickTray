@@ -18,7 +18,7 @@ use windows::{
             Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
         },
         UI::{
-            Controls::{EM_SETCUEBANNER, EM_SETLIMITTEXT, EM_SETMARGINS, EM_SETSEL, WM_MOUSELEAVE},
+            Controls::{EM_GETSEL, EM_SETCUEBANNER, EM_SETLIMITTEXT, EM_SETMARGINS, EM_SETSEL, WM_MOUSELEAVE},
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Input::KeyboardAndMouse::*,
             WindowsAndMessaging::*,
@@ -346,6 +346,22 @@ impl Ui {
         let mut buf = [0u16; 256];
         let n = unsafe { GetWindowTextW(edit, &mut buf) }.max(0) as usize;
         String::from_utf16_lossy(&buf[..n])
+    }
+
+    /// Rewrites Arabic-Indic and Persian digits typed into field `id` as 0-9, keeping the caret.
+    fn western_field(&self, id: u32) {
+        let Some(edit) = self.edit_of(id) else { return };
+        let text = self.value(id);
+        let western = crate::parse::western_digits(&text);
+        if western == text {
+            return;
+        }
+        unsafe {
+            // Each digit is one UTF-16 unit before and after, so the selection offsets stay valid.
+            let sel = SendMessageW(edit, EM_GETSEL, None, None).0 as u32;
+            let _ = SetWindowTextW(edit, &HSTRING::from(western));
+            SendMessageW(edit, EM_SETSEL, Some(WPARAM((sel & 0xFFFF) as usize)), Some(LPARAM((sel >> 16) as isize)));
+        }
     }
 
     pub fn is_on(&self, id: u32) -> bool {
@@ -1104,6 +1120,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 }
                 (2, _) if lp.0 == 0 => s.ui.start_close(), // IDCANCEL: Esc
                 (_, EN_CHANGE) => {
+                    s.ui.western_field(id);
                     s.content.changed(&mut s.ui, id);
                     s.ui.place_edits();
                     s.ui.invalidate();
