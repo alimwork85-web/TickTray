@@ -6,7 +6,7 @@
 
 **A tiny countdown timer that lives in your Windows system tray: one click to start, and it alerts you when time is up.**
 
-![version](https://img.shields.io/badge/version-0.4.0-6366f1) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-8b3dd6) ![license](https://img.shields.io/badge/license-MIT-22c55e) ![rust](https://img.shields.io/badge/Rust-2024-f74c00)
+![version](https://img.shields.io/badge/version-0.4.1-6366f1) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-8b3dd6) ![license](https://img.shields.io/badge/license-MIT-22c55e) ![rust](https://img.shields.io/badge/Rust-2024-f74c00)
 
 **English** · [العربية](#العربية)
 
@@ -44,10 +44,10 @@ Sometimes all you need is a quick timer: coffee on the stove, a break between wo
 - 💤 **After sleep**: the deadline is resynced on resume, so a long timer stays accurate.
 - 🪶 **Portable**: one `TickTray.exe`, about 320 KB, written in Rust with only `windows` and `serde_json`; no Python or Qt at run time.
 - 🧾 **Log and clear errors**: the log lives in `%APPDATA%\TickTray\TickTray.log`, with a clear message if TickTray cannot start or hits an unexpected error.
-- 🪟 **Short screens**: cards scroll (mouse wheel, touchpad, scroll bar, arrow keys, Page Up/Down, Home/End) while Save/Start stay visible; Tab, Enter and Esc work in the cards.
+- 🪟 **Short screens**: cards scroll (mouse wheel, touchpad, scroll bar, arrow keys, Page Up/Down, Home/End) while Save/Start stay visible; Tab reaches every field, toggle, the language switch and button: Space toggles, the arrows move the language switch, Enter and Esc work in the cards.
 - ⏳ **Accurate**: time is computed from a fixed deadline, so it does not drift over long durations.
 
-## What's new in 0.4.0
+## What's new in 0.4.1
 
 - **A full rewrite in Rust** (edition 2024) with only two crates, `windows` and `serde_json`: no Python or Qt at run time, and one portable `TickTray.exe` of about 320 KB instead of about 26 MB.
 - **A new tray menu**, owner-drawn to follow the light/dark theme and right-to-left in Arabic, with a Quick times submenu (5/10/25/45).
@@ -55,6 +55,8 @@ Sometimes all you need is a quick timer: coffee on the stove, a break between wo
 - **A completion pill** above the taskbar with Snooze and Stop, plus a silent Windows notification; the pill never takes the focus.
 - **A chime generated in memory**, repeating until Snooze/Stop and stopping after 60 seconds, with `Alarm01.wav` as a fallback.
 - **The smaller details**: per-monitor DPI, Western digits in Arabic too, and a log with a clear message if TickTray cannot start or hits an unexpected error.
+- **Keyboard**: Tab reaches every field, toggle, the language switch and button: Space toggles, the arrows move the language switch, Enter and Esc work in the cards.
+- **Digits while typing**: Arabic-Indic and Persian digits typed in a field turn into 0-9 as you type.
 - Settings are read as is from v0.3.4, including a running or paused timer.
 
 ## Download and run
@@ -137,10 +139,10 @@ Released under the [MIT License](LICENSE): free to use, modify and share.
 - 💤 **بعد النوم**: يُعاد ضبط موعد الانتهاء عند الاستئناف، فيبقى المؤقت الطويل دقيقاً.
 - 🪶 **محمول**: ملف `TickTray.exe` واحد بنحو 320 KB، مكتوب بـ Rust بمكتبتين فقط `windows` و`serde_json`؛ بلا Python أو Qt عند التشغيل.
 - 🧾 **سجل ورسائل واضحة**: السجل في `%APPDATA%\TickTray\TickTray.log`، مع رسالة واضحة إذا تعذّر تشغيل TickTray أو حدث خطأ غير متوقع.
-- 🪟 **الشاشات القصيرة**: تُمرَّر البطاقات (عجلة الفأرة، لوحة اللمس، شريط التمرير، الأسهم، Page Up/Down، Home/End) مع بقاء «حفظ» و«ابدأ» ظاهرين دائماً، وتعمل Tab وEnter وEsc داخل البطاقات.
+- 🪟 **الشاشات القصيرة**: تُمرَّر البطاقات (عجلة الفأرة، لوحة اللمس، شريط التمرير، الأسهم، Page Up/Down، Home/End) مع بقاء «حفظ» و«ابدأ» ظاهرين دائماً، ويصل Tab إلى كل حقل ومفتاح ومبدّل اللغة وزر: المسافة تبدّل المفتاح، والأسهم تحرّك مبدّل اللغة، وEnter وEsc يعملان في البطاقات.
 - ⏳ **دقيق**: يحسب الوقت من موعد انتهاء ثابت، فلا يتراكم عليه انحراف مع طول المدة.
 
-## الجديد في 0.4.0
+## الجديد في 0.4.1
 
 - **إعادة كتابة كاملة بـ Rust** (إصدار 2024) بمكتبتين فقط، `windows` و`serde_json`: بلا Python أو Qt عند التشغيل، وملف `TickTray.exe` محمول واحد بنحو 320 KB بدل نحو 26 MB.
 - **قائمة جديدة** في منطقة الإشعارات، مرسومة بالكامل لتتبع الوضع الفاتح أو الداكن وتعمل من اليمين إلى اليسار في العربية، وفيها قائمة فرعية «أوقات سريعة» (5/10/25/45).
@@ -148,6 +150,8 @@ Released under the [MIT License](LICENSE): free to use, modify and share.
 - **بطاقة الانتهاء** فوق شريط المهام وفيها «تأجيل» و«إيقاف»، مع إشعار Windows صامت؛ ولا تسحب البطاقة التركيز أبداً.
 - **نغمة تُولَّد في الذاكرة**، تتكرر حتى التأجيل أو الإيقاف وتتوقف بعد 60 ثانية، وبديلها `Alarm01.wav`.
 - **تفاصيل أصغر**: دقة لكل شاشة، وأرقام غربية في العربية أيضاً، وسجل في `%APPDATA%\TickTray\TickTray.log` مع رسالة واضحة إذا تعذّر تشغيل TickTray أو حدث خطأ غير متوقع.
+- **لوحة المفاتيح**: يصل Tab إلى كل حقل ومفتاح ومبدّل اللغة وزر: المسافة تبدّل المفتاح، والأسهم تحرّك مبدّل اللغة، وEnter وEsc يعملان في البطاقات.
+- **الأرقام أثناء الكتابة**: الأرقام العربية-الهندية والفارسية المكتوبة في أي حقل تتحول إلى 0-9 أثناء الكتابة.
 - الإعدادات تُقرأ كما هي من v0.3.4، بما فيها مؤقت يعمل أو متوقف مؤقتاً.
 
 ## التحميل والتشغيل
