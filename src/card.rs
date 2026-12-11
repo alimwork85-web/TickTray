@@ -150,6 +150,7 @@ pub struct Ui {
     origin_y: i32,
     /// The field to focus once the card is on screen.
     want_focus: Option<u32>,
+    toast: bool,
 }
 
 const FRAME_TIMER: usize = 1;
@@ -512,6 +513,10 @@ fn text_layout(
         let f = write.CreateTextFormat(w!("Segoe UI"), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, locale)?;
         f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
         f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        // Text longer than its box (a 40-character timer name) ends in "…" instead of being cut.
+        let sign = write.CreateEllipsisTrimmingSign(&f)?;
+        let trim = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() };
+        f.SetTrimming(&trim, &sign)?;
         if rtl {
             f.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT)?;
         }
@@ -740,6 +745,8 @@ pub struct Spec<'a> {
     /// The part between these heights scrolls when the screen is too short.
     pub scroll_top: f32,
     pub scroll_bottom: f32,
+    /// A notice: shown above the taskbar near the tray, never taking the focus or the taskbar.
+    pub toast: bool,
 }
 
 /// Opens a card centred on the screen under the mouse. `build` adds the items; `content` reacts.
@@ -757,9 +764,12 @@ pub fn open(spec: Spec, build: impl FnOnce(&mut Ui), content: Box<dyn Content>) 
         };
         RegisterClassW(&wc); // fails harmlessly when already registered
 
+        // A notice goes on the primary monitor, where the tray is; a dialog where the mouse is.
         let mut at = POINT::default();
-        let _ = GetCursorPos(&mut at);
-        let monitor = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+        if !spec.toast {
+            let _ = GetCursorPos(&mut at);
+        }
+        let monitor = MonitorFromPoint(at, if spec.toast { MONITOR_DEFAULTTOPRIMARY } else { MONITOR_DEFAULTTONEAREST });
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = GetMonitorInfoW(monitor, &mut info);
         let (mut dpi, mut other) = (96, 96);
@@ -767,13 +777,19 @@ pub fn open(spec: Spec, build: impl FnOnce(&mut Ui), content: Box<dyn Content>) 
         let work = info.rcWork;
         let scale = dpi as f32 / 96.0;
         let max_h = (work.bottom - work.top) as f32 / scale - 40.0;
-        let view_h = spec.height.min(max_h).max(spec.scroll_top + (spec.height - spec.scroll_bottom) + 60.0);
+        // Short screens keep the fixed parts plus at least 60 points of the scrolling part.
+        let view_h = spec.height.min(max_h.max(spec.scroll_top + (spec.height - spec.scroll_bottom) + 60.0));
         let (w, h) = ((spec.width * scale).round() as i32, (view_h * scale).round() as i32);
-        let x = work.left + (work.right - work.left - w) / 2;
-        let y = work.top + (work.bottom - work.top - h) / 2;
+        let (x, y) = if spec.toast {
+            let gap = (12.0 * scale) as i32;
+            (work.right - w - gap, work.bottom - h - gap)
+        } else {
+            (work.left + (work.right - work.left - w) / 2, work.top + (work.bottom - work.top - h) / 2)
+        };
+        let ex = if spec.toast { WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE } else { WS_EX_TOPMOST | WS_EX_LAYERED };
 
         let hwnd = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_LAYERED,
+            ex,
             class,
             &HSTRING::from(spec.title),
             WS_POPUP | WS_CLIPCHILDREN,
@@ -819,6 +835,7 @@ pub fn open(spec: Spec, build: impl FnOnce(&mut Ui), content: Box<dyn Content>) 
             closing: false,
             origin_y: y,
             want_focus: None,
+            toast: spec.toast,
         };
         ui.set_font();
         SetWindowLongPtrW(hwnd, EXTRA_COLORS, (theme.text as u64 | (theme.field as u64) << 24) as isize);
@@ -829,8 +846,12 @@ pub fn open(spec: Spec, build: impl FnOnce(&mut Ui), content: Box<dyn Content>) 
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(state) as isize);
         OPEN.with_borrow_mut(|o| o.push(hwnd));
 
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = SetForegroundWindow(hwnd);
+        if spec.toast {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        } else {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = SetForegroundWindow(hwnd);
+        }
         with_state(hwnd, |s| {
             s.ui.anim_start = Instant::now();
             if let Some(id) = s.ui.want_focus {
@@ -856,6 +877,11 @@ pub fn dialog_message(msg: &MSG) -> bool {
     // A copy: IsDialogMessageW may close a card, which edits OPEN.
     let open = OPEN.with_borrow(|o| o.clone());
     open.into_iter().any(|h| unsafe { (msg.hwnd == h || IsChild(h, msg.hwnd).as_bool()) && IsDialogMessageW(h, msg).as_bool() })
+}
+
+/// Closes a card with its exit animation; safe to call from inside any handler.
+pub fn close(hwnd: HWND) {
+    let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
 }
 
 /// Closes every card at once (the app is quitting).
@@ -1028,7 +1054,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             let (x, y) = (s.ui.dip(px), s.ui.dip(py));
             unsafe {
                 SetCapture(hwnd);
-                let _ = SetFocus(Some(hwnd));
+                if !s.ui.toast {
+                    let _ = SetFocus(Some(hwnd));
+                }
             }
             if s.ui.thumb().is_some_and(|t| x >= t.x - 6.0 && x <= t.x + t.w + 6.0 && y >= t.y && y <= t.y + t.h) {
                 s.ui.thumb_drag = Some((y, s.ui.scroll));

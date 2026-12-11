@@ -52,6 +52,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("tab_until", "حتى الساعة", "Until"),
     ("start", "ابدأ", "Start"),
     ("bad_minutes", "اكتب عدد الدقائق، أو وقتًا مثل 14:30.", "Type minutes, or a time like 14:30."),
+    ("done", "انتهى الوقت!", "Time's up!"),
+    ("stop_alarm", "إيقاف", "Stop"),
     ("bad_clock", "اكتب الوقت بنظام 24 ساعة، مثل 14:30.", "Type a 24-hour time, like 14:30."),
 ];
 

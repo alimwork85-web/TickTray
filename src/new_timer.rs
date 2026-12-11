@@ -131,7 +131,7 @@ pub fn open(tab: usize, last_minutes: i64, default_minutes: i64, maximum: i64) {
         let at = (now_seconds() / 60 + default_minutes.max(0) as u32) % (24 * 60);
         format!("{:02}:{:02}", at / 60, at % 60)
     };
-    let spec = card::Spec { title: t("new_title"), width: 340.0, height: 314.0, scroll_top: 56.0, scroll_bottom: 246.0 };
+    let spec = card::Spec { title: t("new_title"), width: 340.0, height: 314.0, scroll_top: 56.0, scroll_bottom: 246.0, toast: false };
     let build = |ui: &mut Ui| {
         ui.text(r(24.0, 22.0, 292.0, 30.0), t("new_title"), 21.0, true, false);
         ui.segment(TABS, r(24.0, 62.0, 292.0, 34.0), &[t("tab_minutes"), t("tab_until")], tab, false);
