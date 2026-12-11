@@ -1,12 +1,15 @@
 // TickTray - system tray countdown timer (Rust rewrite, v0.4.0)
 #![windows_subsystem = "windows"]
 
+mod card;
 mod config;
 mod core;
 mod i18n;
 mod icon;
 mod log;
 mod menu;
+mod new_timer;
+mod parse;
 mod tray;
 
 use crate::core::{QUICK_MINUTES, State, Timer};
@@ -165,8 +168,6 @@ impl App {
                 let _ = unsafe { DestroyWindow(self.hwnd) };
                 return;
             }
-            // shortcut: the New Timer and Settings cards come in task 4; until then these do nothing.
-            menu::CUSTOM | menu::UNTIL | menu::SETTINGS => return,
             c if (menu::QUICK..menu::QUICK + QUICK_MINUTES.len() as u32).contains(&c) => {
                 self.timer.start_minutes(QUICK_MINUTES[(c - menu::QUICK) as usize], "")
             }
@@ -185,8 +186,17 @@ fn show_menu(hwnd: HWND, at: POINT) {
     // The menu runs its own message loop, so the app is not borrowed while it is open.
     let Some(entries) = with_app(|app| app.menu_entries()) else { return };
     let cmd = menu::show(hwnd, at, entries, i18n::is_rtl());
-    if cmd != 0 {
-        with_app(|app| app.on_command(cmd));
+    // Cards are opened outside the app borrow, since their window messages may need the app.
+    let config = || with_app(|app| app.config.clone());
+    match cmd {
+        0 => {}
+        menu::CUSTOM | menu::UNTIL => {
+            if let Some(c) = config() {
+                let tab = if cmd == menu::UNTIL { new_timer::UNTIL } else { new_timer::DURATION };
+                new_timer::open(tab, c.last_custom_minutes, c.default_minutes, c.maximum_minutes);
+            }
+        }
+        _ => _ = with_app(|app| app.on_command(cmd)),
     }
 }
 
@@ -211,7 +221,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             _ => {}
         },
-        WM_DESTROY => unsafe { PostQuitMessage(0) },
+        WM_DESTROY => {
+            card::close_all();
+            unsafe { PostQuitMessage(0) }
+        }
         m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => _ = with_app(App::on_taskbar_created),
         _ => return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
@@ -263,6 +276,9 @@ fn main() {
 
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+        if card::dialog_message(&msg) {
+            continue; // Tab, Enter and Esc inside a card
+        }
         unsafe {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
