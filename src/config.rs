@@ -276,6 +276,35 @@ mod tests {
     }
 
     #[test]
+    fn v034_integer_timer_end_unknown_key_and_language() {
+        // json.dump leaves a whole-number timerEndsAt as an int, and config.py's _as_positive keeps it.
+        let raw = json!({
+            "defaultMinutes": 25,
+            "defaultSnoozeMinutes": 5,
+            "maximumMinutes": 1440,
+            "completionSound": true,
+            "startWithWindows": false,
+            "lastCustomMinutes": 40,
+            "language": "fr",
+            "timerEndsAt": 1765400123,
+            "timerPausedRemaining": null,
+            "timerTotal": 1500,
+            "timerName": "الشاي",
+            "someFutureSetting": {"enabled": true}
+        });
+        let c = validate(&raw);
+        assert_eq!(c.default_minutes, 25);
+        assert_eq!(c.timer_ends_at, Some(1765400123.0));
+        assert_eq!(c.timer_total, Some(1500));
+        assert_eq!(c.timer_name, "الشاي");
+        // An unknown language falls back to the Windows UI language, like config.py.
+        assert!(c.language == "ar" || c.language == "en");
+        // The unknown key is ignored and does not survive a save (`update` keeps known keys only).
+        assert!(c.to_json().get("someFutureSetting").is_none());
+        assert_eq!(validate(&c.to_json()), c);
+    }
+
+    #[test]
     fn broken_file_gives_defaults() {
         let dir = test_dir().join(format!("ticktray-broken-{}", std::process::id()));
         let path = dir.join("config.json");

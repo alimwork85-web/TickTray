@@ -153,6 +153,10 @@ mod tests {
         for (n, want) in arabic_minutes {
             assert_eq!(minutes_text(n), want, "Arabic minutes_text({n})");
         }
+        // Same else branch as i18n.py: 0 and everything above 10 (except 3-10) take "n دقيقة".
+        for n in [0, 99, 101, 102, 1440] {
+            assert_eq!(minutes_text(n), format!("{n} دقيقة"), "Arabic minutes_text({n})");
+        }
 
         set_language("en");
         assert_eq!(current(), "en");

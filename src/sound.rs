@@ -100,4 +100,11 @@ mod tests {
         assert!(s.iter().map(|v| v.unsigned_abs()).max().unwrap() > 5000);
         assert!(s[s.len() - 10..].iter().all(|v| v.unsigned_abs() < 2000));
     }
+
+    #[test]
+    fn chime_is_small_and_starts_from_silence() {
+        assert!(wav().len() < 200 * 1024, "the chime should stay under 200 KB");
+        // The 5 ms attack starts at zero, so the first loop does not click.
+        assert!(samples()[0].unsigned_abs() < 100, "the first sample must be near zero");
+    }
 }
