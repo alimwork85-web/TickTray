@@ -25,6 +25,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("notif", "⏱ انتهى وقت العداد التنازلي! انقر هنا للتأجيل.", "⏱ Time's up! Click here to snooze."),
     ("notif_named", "⏱ انتهى وقت «{name}»! انقر هنا للتأجيل.", "⏱ {name} is done! Click here to snooze."),
     ("already_running", "TickTray يعمل بالفعل في منطقة الإشعارات.", "TickTray is already running in the system tray."),
+    ("crash", "حدث خطأ غير متوقع وسيُغلق TickTray. التفاصيل في TickTray.log.", "An unexpected error occurred and TickTray will close. Details are in TickTray.log."),
+    ("start_failed", "تعذّر تشغيل TickTray. التفاصيل في TickTray.log.", "TickTray could not start. Details are in TickTray.log."),
     ("save_failed", "تعذّر حفظ الإعدادات.", "Could not save the settings."),
     ("error_msg", "حدث خطأ أثناء التشغيل:", "An error occurred:"),
     // settings window
