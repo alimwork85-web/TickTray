@@ -157,10 +157,12 @@ pub fn save_to(cfg: &Config, path: &PathBuf) -> io::Result<()> {
 
 // ---- start with Windows (HKCU\...\Run) ----------------------------------------------------------------
 
+#[allow(dead_code)]
 fn autostart_command() -> io::Result<String> {
     Ok(format!("\"{}\"", std::env::current_exe()?.display()))
 }
 
+#[allow(dead_code)] // called by the Settings card (task 4)
 pub fn set_autostart(enabled: bool) -> io::Result<()> {
     let name = HSTRING::from(APP_NAME);
     let result = unsafe {
@@ -195,6 +197,11 @@ pub fn get_autostart() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Scratch space inside target/, never the user's real %APPDATA%.
+    fn test_dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target").join("test-tmp")
+    }
 
     #[test]
     fn defaults_when_missing_or_not_an_object() {
@@ -255,7 +262,7 @@ mod tests {
   "timerTotal": 1500,
   "timerName": "الشاي"
 }"#;
-        let dir = std::env::temp_dir().join(format!("ticktray-test-{}", std::process::id()));
+        let dir = test_dir().join(format!("ticktray-test-{}", std::process::id()));
         let path = dir.join("config.json");
         fs::create_dir_all(&dir).unwrap();
         fs::write(&path, py).unwrap();
@@ -272,7 +279,7 @@ mod tests {
 
     #[test]
     fn broken_file_gives_defaults() {
-        let dir = std::env::temp_dir().join(format!("ticktray-broken-{}", std::process::id()));
+        let dir = test_dir().join(format!("ticktray-broken-{}", std::process::id()));
         let path = dir.join("config.json");
         fs::create_dir_all(&dir).unwrap();
         fs::write(&path, "{not json").unwrap();

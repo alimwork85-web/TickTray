@@ -1,10 +1,16 @@
-// Embeds the icon, VERSIONINFO and the PerMonitorV2 DPI manifest into TickTray.exe.
+// Embeds the icon, VERSIONINFO and the manifest (PerMonitorV2 DPI, Common Controls v6) into TickTray.exe.
 // Uses rc.exe from the Windows SDK, so no build dependency is needed.
 use std::{env, fs, path::PathBuf, process::Command};
 
 const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity type="win32" name="AliAlhumedi.TickTray" version="1.0.0.0"/>
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+        processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>
       <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
