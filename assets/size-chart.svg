@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="168" viewBox="0 0 720 168" role="img" aria-label="EXE size: v0.3.4 (Python and Qt) 26.7 MB, v0.4.1 (Rust) 0.33 MB">
+  <title>EXE size: v0.3.4 (Python and Qt) 26.7 MB; v0.4.1 (Rust) 0.33 MB</title>
+  <style>
+    text { font-family: Segoe UI, system-ui, -apple-system, sans-serif; fill: #57606a; }
+    .head { font-size: 16px; font-weight: 600; }
+    .label { font-size: 14px; }
+    .value { font-size: 14px; font-weight: 600; }
+    .note { font-size: 12px; }
+    .axis { stroke: #8c959f; stroke-width: 1; }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #c9d1d9; }
+      .axis { stroke: #6e7681; }
+    }
+  </style>
+  <text class="head" x="0" y="20">EXE size (measured, smaller is better)</text>
+  <!-- Scale: 440 px = 26.7 MB. -->
+  <text class="label" x="0" y="64">v0.3.4 · Python + Qt</text>
+  <rect x="170" y="48" width="440" height="24" rx="4" fill="#8c959f"/>
+  <text class="value" x="618" y="65">26.7 MB</text>
+  <text class="label" x="0" y="112">v0.4.1 · Rust</text>
+  <rect x="170" y="96" width="5.5" height="24" rx="2" fill="#6366f1"/>
+  <text class="value" x="184" y="113">0.33 MB, about 80 times smaller</text>
+  <line class="axis" x1="170" y1="40" x2="170" y2="128"/>
+  <text class="note" x="0" y="156">Release builds of TickTray.exe: 26,680,472 and 330,752 bytes.</text>
+</svg>

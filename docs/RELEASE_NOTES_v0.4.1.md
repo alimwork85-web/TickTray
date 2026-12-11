@@ -61,3 +61,5 @@ The EXE carries an Authenticode signature (SHA-256, timestamped) with a self-sig
 الملف موقَّع رقمياً (SHA-256 ومختوم بالوقت) بشهادة موقّعة ذاتياً، لذلك تُظهر Windows اسم الناشر لكنها لا تثق بالشهادة تلقائياً. قد يعرض SmartScreen تحذيراً عند أول تشغيل: اختر «مزيد من المعلومات» ثم «تشغيل على أي حال».
 
 </div>
+
+#TickTray #Timer #CountdownTimer #SystemTray #Windows #Windows11 #Rust #Productivity #Pomodoro #Arabic #RTL #Bilingual #مؤقت #عداد #الإنتاجية #أدوات_ويندوز

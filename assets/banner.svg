@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-label="TickTray: a tiny countdown timer for the Windows system tray">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6d6af0"/>
+      <stop offset="1" stop-color="#8b3dd6"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="320" rx="28" fill="url(#bg)"/>
+  <!-- The app icon: a ring that runs down, a check, and the yellow start dot. -->
+  <g transform="translate(190 160)">
+    <circle r="92" fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-width="24"/>
+    <path d="M 0 -92 A 92 92 0 1 1 -92 0" fill="none" stroke="#ffffff" stroke-width="24" stroke-linecap="round"/>
+    <circle cx="0" cy="-92" r="16" fill="#ffffff"/>
+    <circle cx="-92" cy="0" r="16" fill="#fbbf24"/>
+    <path d="M -38 2 L -10 30 L 42 -28" fill="none" stroke="#ffffff" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g font-family="Segoe UI, system-ui, -apple-system, sans-serif" fill="#ffffff">
+    <text x="350" y="138" font-size="84" font-weight="700">TickTray</text>
+    <text x="352" y="188" font-size="30" opacity="0.92">A tiny countdown timer for the Windows system tray</text>
+    <text x="352" y="232" font-size="28" opacity="0.92" font-family="Segoe UI, Tahoma, sans-serif">عدّاد تنازلي خفيف في منطقة الإشعارات</text>
+    <g font-size="20" font-weight="600">
+      <rect x="352" y="252" width="88" height="36" rx="18" fill="#ffffff" fill-opacity="0.18"/>
+      <text x="396" y="277" text-anchor="middle">Rust</text>
+      <rect x="452" y="252" width="104" height="36" rx="18" fill="#ffffff" fill-opacity="0.18"/>
+      <text x="504" y="277" text-anchor="middle">323 KB</text>
+      <rect x="568" y="252" width="190" height="36" rx="18" fill="#ffffff" fill-opacity="0.18"/>
+      <text x="663" y="277" text-anchor="middle">Arabic | English</text>
+      <rect x="770" y="252" width="150" height="36" rx="18" fill="#ffffff" fill-opacity="0.18"/>
+      <text x="845" y="277" text-anchor="middle">Windows 10/11</text>
+    </g>
+  </g>
+</svg>
