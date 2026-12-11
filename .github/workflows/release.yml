@@ -27,19 +27,15 @@ jobs:
         with:
           ref: ${{ env.TAG }}
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.14'
-
       - name: Build
         shell: pwsh
         run: |
-          python -m pip install -r requirements.txt
-          pyinstaller TickTray.spec
-          # The file's version must match the tag, or version.py / version_info.txt was not bumped.
+          rustup update stable --no-self-update
+          cargo build --release --locked
+          # The file's version must match the tag, or Cargo.toml was not bumped.
           $v = $env:TAG.TrimStart('v')
-          $file = (Get-Item dist/TickTray.exe).VersionInfo.ProductVersion
-          if ($file -ne "$v.0") { throw "version_info.txt says $file, the tag says $v" }
+          $file = (Get-Item target/release/TickTray.exe).VersionInfo.ProductVersion
+          if ($file -ne "$v.0") { throw "Cargo.toml says $file, the tag says $v" }
 
       # Optional: signs with the same certificate as the local builds when the SIGN_PFX secret (base64 .pfx) is set.
       - name: Sign
@@ -49,10 +45,10 @@ jobs:
           [IO.File]::WriteAllBytes("$env:RUNNER_TEMP/sign.pfx", [Convert]::FromBase64String($env:SIGN_PFX))
           $pw = ConvertTo-SecureString $env:SIGN_PFX_PASSWORD -AsPlainText -Force
           $cert = Get-PfxCertificate -FilePath "$env:RUNNER_TEMP/sign.pfx" -Password $pw
-          Set-AuthenticodeSignature dist/TickTray.exe -Certificate $cert -HashAlgorithm SHA256 `
+          Set-AuthenticodeSignature target/release/TickTray.exe -Certificate $cert -HashAlgorithm SHA256 `
             -TimestampServer http://timestamp.digicert.com | Format-List Status, StatusMessage
           Remove-Item "$env:RUNNER_TEMP/sign.pfx"
 
       - name: Attach to the release
         shell: pwsh
-        run: gh release upload $env:TAG dist/TickTray.exe --clobber
+        run: gh release upload $env:TAG target/release/TickTray.exe --clobber
