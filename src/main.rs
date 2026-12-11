@@ -1,20 +1,26 @@
 // TickTray - system tray countdown timer (Rust rewrite, v0.4.0)
 #![windows_subsystem = "windows"]
-// shortcut: snooze, quick times, autostart setter etc. have no caller until the tray menu (task 3); drop this then.
-#![allow(dead_code)]
 
 mod config;
 mod core;
+mod i18n;
+mod icon;
 mod log;
+mod menu;
+mod tray;
 
-use crate::core::{State, Timer};
+use crate::core::{QUICK_MINUTES, State, Timer};
 use config::Config;
-use std::cell::RefCell;
+use i18n::{minutes_text, t, tf};
+use icon::Face;
+use menu::Entry;
+use std::{cell::RefCell, sync::atomic::{AtomicU32, Ordering}};
+use tray::Tray;
 use windows::{
     Win32::{
         Foundation::*,
         System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        UI::{Input::KeyboardAndMouse::*, Shell::{NINF_KEY, NIN_SELECT}, WindowsAndMessaging::*},
     },
     core::w,
 };
@@ -22,11 +28,16 @@ use windows::{
 const HOTKEY_ID: i32 = 1;
 const TICK_TIMER_ID: usize = 1;
 const TICK_MS: u32 = 250;
+const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
+
+/// "TaskbarCreated": Explorer (re)started, so the tray icon must be added again.
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
 struct App {
     hwnd: HWND,
     config: Config,
     timer: Timer,
+    tray: Tray,
 }
 
 thread_local! {
@@ -40,7 +51,7 @@ impl App {
         }
     }
 
-    /// Persist the timer and run the 250 ms tick only while a timer is running.
+    /// Persist the timer, run the 250 ms tick only while a timer is running, refresh the icon.
     fn after_change(&mut self) {
         self.timer.remember(&mut self.config);
         self.save_quietly();
@@ -51,16 +62,40 @@ impl App {
                 let _ = KillTimer(Some(self.hwnd), TICK_TIMER_ID);
             }
         }
+        self.refresh();
+    }
+
+    /// Icon and tooltip for the current state.
+    fn refresh(&mut self) {
+        let (face, tip) = match self.timer.state {
+            State::Running | State::Paused => {
+                let rem = self.timer.remaining();
+                let total = self.timer.total_seconds;
+                let fraction = if total > 0.0 { rem / total } else { 0.0 };
+                // Whole degrees, so the icon is redrawn only when the arc visibly moves.
+                let fraction = (fraction * 360.0).floor() / 360.0;
+                let mut tip = format!("{}{}", i18n::LRM, icon::format_time(rem));
+                if !self.timer.name.is_empty() {
+                    tip = format!("{} {tip}", self.timer.name);
+                }
+                (Face::Left(fraction as f32, icon::label(rem)), tip)
+            }
+            State::Finished => (Face::Done, t("tip_done").to_string()),
+            State::Idle => (Face::Idle, t("tip_idle").to_string()),
+        };
+        self.tray.set(face, &tip);
     }
 
     fn on_tick(&mut self) {
         if self.timer.tick() {
+            // shortcut: no completion pill or sound yet; they come in task 5.
             self.after_change();
-            // shortcut: no tray/alert yet; the completion pill and sound come in tasks 3 and 5.
+        } else {
+            self.refresh();
         }
     }
 
-    fn on_hotkey(&mut self) {
+    fn on_click(&mut self) {
         self.timer.click(&self.config);
         self.after_change();
     }
@@ -69,22 +104,115 @@ impl App {
         self.timer.resync(self.config.timer_ends_at);
         self.on_tick();
     }
+
+    fn on_taskbar_created(&mut self) {
+        self.tray.invalidate();
+        self.tray.add();
+        self.refresh();
+    }
+
+    fn menu_entries(&self) -> Vec<Entry> {
+        let state = self.timer.state;
+        let active = self.timer.is_active();
+        let item = |id, text: String, glyph, enabled| Entry::Item { id, text, glyph, enabled };
+        let mut entries = vec![
+            item(menu::START_DEFAULT, tf("start_default", &[("mm", &minutes_text(self.config.default_minutes))]), '\u{E768}', true),
+            Entry::Sub {
+                text: t("quick").into(),
+                glyph: '\u{E945}',
+                items: QUICK_MINUTES
+                    .iter()
+                    .enumerate()
+                    .map(|(i, m)| item(menu::QUICK + i as u32, tf("quick_item", &[("mm", &minutes_text(*m))]), '\u{E916}', true))
+                    .collect(),
+            },
+            item(menu::CUSTOM, t("custom").into(), '\u{E70F}', true),
+            item(menu::UNTIL, t("until").into(), '\u{E823}', true),
+            Entry::Separator,
+        ];
+        let paused = state == State::Paused;
+        entries.push(item(
+            menu::PAUSE_RESUME,
+            t(if paused { "resume" } else { "pause" }).into(),
+            if paused { '\u{E768}' } else { '\u{E769}' },
+            active,
+        ));
+        entries.push(item(menu::EXTEND, t("extend5").into(), '\u{E710}', state != State::Idle));
+        if state == State::Finished {
+            let mm = minutes_text(self.config.default_snooze_minutes);
+            entries.push(item(menu::SNOOZE, tf("snooze", &[("mm", &mm)]), '\u{E708}', true));
+        }
+        entries.push(item(menu::CANCEL, t("cancel_timer").into(), '\u{E711}', active));
+        entries.push(Entry::Separator);
+        entries.push(item(menu::SETTINGS, t("settings_menu").into(), '\u{E713}', true));
+        entries.push(item(menu::QUIT, t("quit").into(), '\u{E7E8}', true));
+        entries
+    }
+
+    fn on_command(&mut self, cmd: u32) {
+        let cfg = &self.config;
+        match cmd {
+            menu::START_DEFAULT => self.timer.start_default(cfg),
+            menu::PAUSE_RESUME => self.timer.toggle_pause(),
+            menu::EXTEND => {
+                if !self.timer.add_five_minutes(cfg) {
+                    return;
+                }
+            }
+            menu::SNOOZE => self.timer.snooze(cfg),
+            menu::CANCEL => self.timer.stop(),
+            menu::QUIT => {
+                let _ = unsafe { DestroyWindow(self.hwnd) };
+                return;
+            }
+            // shortcut: the New Timer and Settings cards come in task 4; until then these do nothing.
+            menu::CUSTOM | menu::UNTIL | menu::SETTINGS => return,
+            c if (menu::QUICK..menu::QUICK + QUICK_MINUTES.len() as u32).contains(&c) => {
+                self.timer.start_minutes(QUICK_MINUTES[(c - menu::QUICK) as usize], "")
+            }
+            _ => return,
+        }
+        self.after_change();
+    }
 }
 
-fn with_app(f: impl FnOnce(&mut App)) {
-    APP.with(|a| {
-        if let Some(app) = a.borrow_mut().as_mut() {
-            f(app)
-        }
-    });
+/// Runs `f` on the app, unless it is already borrowed (a nested message loop): then skips.
+fn with_app<T>(f: impl FnOnce(&mut App) -> T) -> Option<T> {
+    APP.with(|a| a.try_borrow_mut().ok()?.as_mut().map(f))
+}
+
+fn show_menu(hwnd: HWND, at: POINT) {
+    // The menu runs its own message loop, so the app is not borrowed while it is open.
+    let Some(entries) = with_app(|app| app.menu_entries()) else { return };
+    let cmd = menu::show(hwnd, at, entries, i18n::is_rtl());
+    if cmd != 0 {
+        with_app(|app| app.on_command(cmd));
+    }
+}
+
+fn low(v: usize) -> u32 {
+    (v & 0xFFFF) as u32
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if let Some(done) = menu::handle(msg, lparam) {
+        return done;
+    }
     match msg {
-        WM_TIMER if wparam.0 == TICK_TIMER_ID => with_app(App::on_tick),
-        WM_HOTKEY if wparam.0 == HOTKEY_ID as usize => with_app(App::on_hotkey),
-        WM_POWERBROADCAST if wparam.0 == PBT_APMRESUMEAUTOMATIC as usize => with_app(App::on_resume),
+        WM_TIMER if wparam.0 == TICK_TIMER_ID => _ = with_app(App::on_tick),
+        WM_HOTKEY if wparam.0 == HOTKEY_ID as usize => _ = with_app(App::on_click),
+        WM_POWERBROADCAST if wparam.0 == PBT_APMRESUMEAUTOMATIC as usize => _ = with_app(App::on_resume),
+        tray::CALLBACK => match low(lparam.0 as usize) {
+            NIN_SELECT | NIN_KEYSELECT => _ = with_app(App::on_click),
+            WM_CONTEXTMENU => {
+                // NOTIFYICON_VERSION_4: the anchor point comes in wParam.
+                let at = POINT { x: low(wparam.0) as i16 as i32, y: (wparam.0 >> 16 & 0xFFFF) as i16 as i32 };
+                show_menu(hwnd, at);
+            }
+            _ => {}
+        },
         WM_DESTROY => unsafe { PostQuitMessage(0) },
+        m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => _ = with_app(App::on_taskbar_created),
         _ => return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
     LRESULT(0)
@@ -97,16 +225,12 @@ fn message_box(text: &str) {
 
 fn main() {
     let mut cfg = config::load();
+    i18n::set_language(&cfg.language);
 
     // One TickTray per user session; the handle stays open until the process exits.
     let _mutex = unsafe { CreateMutexW(None, true, w!(r"Local\TickTray.SingleInstance")) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        // shortcut: two hard-coded strings until i18n.rs lands.
-        message_box(if cfg.language == "ar" {
-            "TickTray يعمل بالفعل في منطقة الإشعارات."
-        } else {
-            "TickTray is already running in the system tray."
-        });
+        message_box(t("already_running"));
         return;
     }
 
@@ -124,6 +248,7 @@ fn main() {
         log::error("could not create the host window");
         return;
     };
+    TASKBAR_CREATED.store(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }, Ordering::Relaxed);
 
     // Ctrl+Alt+T from any app: same as clicking the tray icon.
     let mods = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
@@ -131,7 +256,9 @@ fn main() {
         log::warning("Ctrl+Alt+T is already taken by another app; the global hotkey is off");
     }
 
-    APP.with(|a| *a.borrow_mut() = Some(App { hwnd, config: cfg, timer }));
+    let tray = Tray::new(hwnd);
+    tray.add();
+    APP.with(|a| *a.borrow_mut() = Some(App { hwnd, config: cfg, timer, tray }));
     with_app(App::after_change);
 
     let mut msg = MSG::default();
@@ -142,5 +269,5 @@ fn main() {
         }
     }
     let _ = unsafe { UnregisterHotKey(Some(hwnd), HOTKEY_ID) };
+    APP.with(|a| a.borrow_mut().take()); // removes the tray icon
 }
-
