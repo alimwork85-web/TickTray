@@ -286,8 +286,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
 }
 
 fn message_box(text: &str) {
+    box_with(text, MB_OK | MB_ICONINFORMATION);
+}
+
+fn box_with(text: &str, mut style: MESSAGEBOX_STYLE) {
     let text = windows::core::HSTRING::from(text);
-    let mut style = MB_OK | MB_ICONINFORMATION;
     if i18n::is_rtl() {
         style |= MB_RTLREADING | MB_RIGHT;
     }
@@ -295,6 +298,21 @@ fn message_box(text: &str) {
 }
 
 fn main() {
+    // A panic in the release build aborts, but the hook still runs first.
+    std::panic::set_hook(Box::new(|info| {
+        let payload = info.payload();
+        let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = payload.downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "Box<dyn Any>".to_string()
+        };
+        let at = info.location().map_or_else(|| "unknown".to_string(), |l| format!("{}:{}", l.file(), l.line()));
+        log::error(&format!("Unhandled panic: {msg} at {at}"));
+        box_with(&format!("{}\n\n{msg}", t("crash")), MB_OK | MB_ICONERROR);
+    }));
+
     let mut cfg = config::load();
     i18n::set_language(&cfg.language);
 
@@ -304,6 +322,7 @@ fn main() {
         message_box(t("already_running"));
         return;
     }
+    log::info(&format!("TickTray {} started", env!("CARGO_PKG_VERSION")));
 
     cfg.start_with_windows = config::get_autostart();
     let timer = Timer::restore(&cfg);
@@ -317,6 +336,7 @@ fn main() {
     };
     let Ok(hwnd) = hwnd else {
         log::error("could not create the host window");
+        message_box(t("start_failed"));
         return;
     };
     HOST.set(Some(hwnd));
