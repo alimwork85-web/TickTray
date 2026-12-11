@@ -1,0 +1,20 @@
+[package]
+name = "TickTray"
+version = "0.4.0"
+edition = "2024"
+description = "TickTray - system tray countdown timer"
+authors = ["Ali Alhumedi"]
+license = "MIT"
+build = "build.rs"
+
+[dependencies]
+serde_json = "1"
+# Win32 features are added per module as the rewrite grows.
+windows = { version = "0.101", features = ["Win32_Foundation"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
