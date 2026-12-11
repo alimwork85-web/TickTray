@@ -99,7 +99,7 @@ pub fn open(cfg: &Config) {
     }
     let cfg = cfg.clone();
     let bottom = ROWS_TOP + 6.0 * ROW;
-    let spec = card::Spec { title: t("win_title"), width: W, height: bottom + 98.0, scroll_top: ROWS_TOP, scroll_bottom: bottom + 2.0 };
+    let spec = card::Spec { title: t("win_title"), width: W, height: bottom + 98.0, scroll_top: ROWS_TOP, scroll_bottom: bottom + 2.0, toast: false };
     let build = |ui: &mut Ui| {
         ui.text(r(PAD, 22.0, W - 2.0 * PAD, 30.0), t("s_title"), 21.0, true, false);
         ui.text(r(PAD, 52.0, W - 2.0 * PAD, 18.0), t("s_sub"), 11.5, false, true);

@@ -10,7 +10,9 @@ mod log;
 mod menu;
 mod new_timer;
 mod parse;
+mod pill;
 mod settings;
+mod sound;
 mod tray;
 
 use crate::core::{QUICK_MINUTES, State, Timer};
@@ -24,7 +26,7 @@ use windows::{
     Win32::{
         Foundation::*,
         System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
-        UI::{Input::KeyboardAndMouse::*, Shell::{NINF_KEY, NIN_SELECT}, WindowsAndMessaging::*},
+        UI::{Input::KeyboardAndMouse::*, Shell::{NIN_BALLOONUSERCLICK, NINF_KEY, NIN_SELECT}, WindowsAndMessaging::*},
     },
     core::w,
 };
@@ -32,6 +34,9 @@ use windows::{
 const HOTKEY_ID: i32 = 1;
 const TICK_TIMER_ID: usize = 1;
 const TICK_MS: u32 = 250;
+const ALARM_TIMER_ID: usize = 2;
+/// The chime stops by itself after a minute.
+const ALARM_MS: u32 = 60_000;
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 /// Runs the work queued by `defer`.
 const WM_DEFERRED: u32 = WM_APP + 2;
@@ -69,6 +74,10 @@ impl App {
 
     /// Persist the timer, run the 250 ms tick only while a timer is running, refresh the icon.
     fn after_change(&mut self) {
+        if self.timer.state != State::Finished {
+            silence(self.hwnd);
+            pill::close();
+        }
         self.timer.remember(&mut self.config);
         self.save_quietly();
         unsafe {
@@ -104,11 +113,24 @@ impl App {
 
     fn on_tick(&mut self) {
         if self.timer.tick() {
-            // shortcut: no completion pill or sound yet; they come in task 5.
             self.after_change();
+            self.announce(self.config.completion_sound);
         } else {
             self.refresh();
         }
+    }
+
+    /// Time's up: chime (if on), a Windows notification, and the pill.
+    fn announce(&mut self, ring: bool) {
+        if ring {
+            sound::play();
+            unsafe { SetTimer(Some(self.hwnd), ALARM_TIMER_ID, ALARM_MS, None) };
+        }
+        let name = self.timer.name.clone();
+        let text = if name.is_empty() { t("notif").to_string() } else { tf("notif_named", &[("name", &name)]) };
+        self.tray.notify(&text);
+        let snooze = self.config.default_snooze_minutes;
+        defer(move || pill::open(&name, snooze));
     }
 
     fn on_click(&mut self) {
@@ -218,6 +240,12 @@ fn show_menu(hwnd: HWND, at: POINT) {
     }
 }
 
+/// Stops the chime and its one-minute limit.
+fn silence(hwnd: HWND) {
+    sound::stop();
+    let _ = unsafe { KillTimer(Some(hwnd), ALARM_TIMER_ID) };
+}
+
 fn low(v: usize) -> u32 {
     (v & 0xFFFF) as u32
 }
@@ -228,10 +256,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     }
     match msg {
         WM_TIMER if wparam.0 == TICK_TIMER_ID => _ = with_app(App::on_tick),
+        WM_TIMER if wparam.0 == ALARM_TIMER_ID => silence(hwnd),
         WM_HOTKEY if wparam.0 == HOTKEY_ID as usize => _ = with_app(App::on_click),
         WM_POWERBROADCAST if wparam.0 == PBT_APMRESUMEAUTOMATIC as usize => _ = with_app(App::on_resume),
         tray::CALLBACK => match low(lparam.0 as usize) {
             NIN_SELECT | NIN_KEYSELECT => _ = with_app(App::on_click),
+            NIN_BALLOONUSERCLICK => pill::snooze(), // the notification says "click here to snooze"
             WM_CONTEXTMENU => {
                 // NOTIFYICON_VERSION_4: the anchor point comes in wParam.
                 let at = POINT { x: low(wparam.0) as i16 as i32, y: (wparam.0 >> 16 & 0xFFFF) as i16 as i32 };
@@ -245,6 +275,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
         }
         WM_DESTROY => {
+            silence(hwnd);
             card::close_all();
             unsafe { PostQuitMessage(0) }
         }
@@ -301,6 +332,12 @@ fn main() {
     tray.add();
     APP.with(|a| *a.borrow_mut() = Some(App { hwnd, config: cfg, timer, tray }));
     with_app(App::after_change);
+    // Ended while TickTray was closed: show it, but do not ring (as v0.3.4).
+    with_app(|app| {
+        if app.timer.state == State::Finished {
+            app.announce(false);
+        }
+    });
 
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {

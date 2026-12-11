@@ -74,6 +74,20 @@ impl Tray {
         }
     }
 
+    /// A light Windows notification; silent, since the app rings its own chime.
+    pub fn notify(&self, text: &str) {
+        let mut d = self.data();
+        d.uFlags |= NIF_INFO;
+        d.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
+        let title: Vec<u16> = "TickTray".encode_utf16().collect();
+        d.szInfoTitle[..title.len()].copy_from_slice(&title);
+        let info: Vec<u16> = text.encode_utf16().take(d.szInfo.len() - 1).collect();
+        d.szInfo[..info.len()].copy_from_slice(&info);
+        if !unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) }.as_bool() {
+            crate::log::warning("the completion notification could not be shown");
+        }
+    }
+
     /// Forces a redraw at the next `set` (after a DPI change, say).
     pub fn invalidate(&mut self) {
         self.face = None;
