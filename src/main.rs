@@ -10,6 +10,7 @@ mod log;
 mod menu;
 mod new_timer;
 mod parse;
+mod settings;
 mod tray;
 
 use crate::core::{QUICK_MINUTES, State, Timer};
@@ -17,7 +18,7 @@ use config::Config;
 use i18n::{minutes_text, t, tf};
 use icon::Face;
 use menu::Entry;
-use std::{cell::RefCell, sync::atomic::{AtomicU32, Ordering}};
+use std::{cell::{Cell, RefCell}, sync::atomic::{AtomicU32, Ordering}};
 use tray::Tray;
 use windows::{
     Win32::{
@@ -32,6 +33,8 @@ const HOTKEY_ID: i32 = 1;
 const TICK_TIMER_ID: usize = 1;
 const TICK_MS: u32 = 250;
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
+/// Runs the work queued by `defer`.
+const WM_DEFERRED: u32 = WM_APP + 2;
 
 /// "TaskbarCreated": Explorer (re)started, so the tray icon must be added again.
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -45,6 +48,16 @@ struct App {
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    static HOST: Cell<Option<HWND>> = const { Cell::new(None) };
+    static DEFERRED: RefCell<Vec<Box<dyn FnOnce()>>> = RefCell::new(Vec::new());
+}
+
+/// Runs `f` once the current message is done, outside any card's handler.
+fn defer(f: impl FnOnce() + 'static) {
+    DEFERRED.with_borrow_mut(|d| d.push(Box::new(f)));
+    if let Some(host) = HOST.get() {
+        let _ = unsafe { PostMessageW(Some(host), WM_DEFERRED, WPARAM(0), LPARAM(0)) };
+    }
 }
 
 impl App {
@@ -196,6 +209,11 @@ fn show_menu(hwnd: HWND, at: POINT) {
                 new_timer::open(tab, c.last_custom_minutes, c.default_minutes, c.maximum_minutes);
             }
         }
+        menu::SETTINGS => {
+            if let Some(c) = config() {
+                settings::open(&c);
+            }
+        }
         _ => _ = with_app(|app| app.on_command(cmd)),
     }
 }
@@ -221,6 +239,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             _ => {}
         },
+        WM_DEFERRED => {
+            for f in DEFERRED.with_borrow_mut(std::mem::take) {
+                f();
+            }
+        }
         WM_DESTROY => {
             card::close_all();
             unsafe { PostQuitMessage(0) }
@@ -233,7 +256,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
 
 fn message_box(text: &str) {
     let text = windows::core::HSTRING::from(text);
-    unsafe { MessageBoxW(None, &text, w!("TickTray"), MB_OK | MB_ICONINFORMATION) };
+    let mut style = MB_OK | MB_ICONINFORMATION;
+    if i18n::is_rtl() {
+        style |= MB_RTLREADING | MB_RIGHT;
+    }
+    unsafe { MessageBoxW(None, &text, w!("TickTray"), style) };
 }
 
 fn main() {
@@ -261,6 +288,7 @@ fn main() {
         log::error("could not create the host window");
         return;
     };
+    HOST.set(Some(hwnd));
     TASKBAR_CREATED.store(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }, Ordering::Relaxed);
 
     // Ctrl+Alt+T from any app: same as clicking the tray icon.

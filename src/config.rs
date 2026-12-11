@@ -157,12 +157,10 @@ pub fn save_to(cfg: &Config, path: &PathBuf) -> io::Result<()> {
 
 // ---- start with Windows (HKCU\...\Run) ----------------------------------------------------------------
 
-#[allow(dead_code)]
 fn autostart_command() -> io::Result<String> {
     Ok(format!("\"{}\"", std::env::current_exe()?.display()))
 }
 
-#[allow(dead_code)] // called by the Settings card (task 4)
 pub fn set_autostart(enabled: bool) -> io::Result<()> {
     let name = HSTRING::from(APP_NAME);
     let result = unsafe {
