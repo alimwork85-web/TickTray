@@ -83,5 +83,28 @@ mod tests {
         assert_eq!(seconds_until(at(23, 50, 0), 0, 10), 20 * 60);
         assert_eq!(seconds_until(at(14, 30, 0), 14, 30), 24 * 3600); // exactly now: tomorrow
         assert_eq!(seconds_until(at(15, 0, 0), 14, 0), 23 * 3600);
+        assert_eq!(seconds_until(at(23, 59, 59), 0, 0), 1);
+        assert_eq!(seconds_until(at(0, 0, 0), 0, 0), 24 * 3600);
+    }
+
+    #[test]
+    fn edge_clocks_and_durations() {
+        for (s, h, m) in [
+            ("00:00", 0, 0),
+            ("23:59", 23, 59),
+            ("7:30", 7, 30),
+            ("07.30", 7, 30),
+            ("٠٧:٣٠", 7, 30),
+            ("۱۴:۳۰", 14, 30),
+            ("  23:59  ", 23, 59),
+        ] {
+            assert_eq!(parse_clock(s), Some((h, m)), "parse_clock({s:?})");
+            assert_eq!(parse_duration(s), Some(Typed::Clock(h, m)), "parse_duration({s:?})");
+        }
+        // Five digits are minutes; six are neither minutes nor a clock time.
+        assert_eq!(parse_clock("12345"), None);
+        assert_eq!(parse_duration("12345"), Some(Typed::Minutes(12345)));
+        assert_eq!(parse_clock("123456"), None);
+        assert_eq!(parse_duration("123456"), None);
     }
 }

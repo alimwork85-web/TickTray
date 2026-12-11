@@ -237,9 +237,12 @@ mod tests {
         assert!(near(r.remaining(), 600.0));
 
         t.toggle_pause();
+        let paused_left = t.remaining();
         t.remember(&mut c);
         assert_eq!(c.timer_ends_at, None);
-        assert_eq!(Timer::restore(&c).state, State::Paused);
+        let restored = Timer::restore(&c);
+        assert_eq!(restored.state, State::Paused);
+        assert!(near(restored.remaining(), paused_left));
 
         c.timer_paused_remaining = None;
         c.timer_ends_at = Some(wall_now() - 5.0);
