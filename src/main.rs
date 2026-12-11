@@ -1,4 +1,4 @@
-// TickTray - system tray countdown timer (Rust rewrite, v0.4.0)
+// TickTray - system tray countdown timer (Rust rewrite)
 #![windows_subsystem = "windows"]
 
 mod card;
