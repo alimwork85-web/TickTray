@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/TickTray-256.png" width="128" alt="TickTray">
+<img src="assets/banner.svg" width="100%" alt="TickTray: a tiny countdown timer for the Windows system tray">
 
 # TickTray ⏱
 
@@ -48,6 +48,8 @@ Sometimes all you need is a quick timer: coffee on the stove, a break between wo
 - ⏳ **Accurate**: time is computed from a fixed deadline, so it does not drift over long durations.
 
 ## What's new in 0.4.1
+
+<img src="assets/size-chart.svg" width="560" alt="EXE size: v0.3.4 26.7 MB, v0.4.1 0.33 MB">
 
 - **A full rewrite in Rust** (edition 2024) with only two crates, `windows` and `serde_json`: no Python or Qt at run time, and one portable `TickTray.exe` of about 320 KB instead of about 26 MB.
 - **A new tray menu**, owner-drawn to follow the light/dark theme and right-to-left in Arabic, with a Quick times submenu (5/10/25/45).
@@ -143,6 +145,8 @@ Released under the [MIT License](LICENSE): free to use, modify and share.
 - ⏳ **دقيق**: يحسب الوقت من موعد انتهاء ثابت، فلا يتراكم عليه انحراف مع طول المدة.
 
 ## الجديد في 0.4.1
+
+<img src="assets/size-chart.svg" width="560" alt="حجم الملف: v0.3.4 بحجم 26.7 MB، وv0.4.1 بحجم 0.33 MB">
 
 - **إعادة كتابة كاملة بـ Rust** (إصدار 2024) بمكتبتين فقط، `windows` و`serde_json`: بلا Python أو Qt عند التشغيل، وملف `TickTray.exe` محمول واحد بنحو 320 KB بدل نحو 26 MB.
 - **قائمة جديدة** في منطقة الإشعارات، مرسومة بالكامل لتتبع الوضع الفاتح أو الداكن وتعمل من اليمين إلى اليسار في العربية، وفيها قائمة فرعية «أوقات سريعة» (5/10/25/45).
