@@ -24,7 +24,7 @@ use windows::{
             WindowsAndMessaging::*,
         },
     },
-    core::{HSTRING, Result, w},
+    core::{HSTRING, PCWSTR, Result, w},
 };
 
 pub const ACCENT: u32 = 0x6366f1;
@@ -105,6 +105,8 @@ pub struct Item {
     pub r: R,
     pub kind: Kind,
     pub visible: bool,
+    /// A zero-size child window that gives a drawn toggle, segment or button a place in the Tab order.
+    pub proxy: Option<HWND>,
 }
 
 pub enum Flow {
@@ -158,6 +160,14 @@ const FRAME_TIMER: usize = 1;
 const EXTRA_COLORS: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(0);
 const EXTRA_BRUSH: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(8);
 const WM_CARD_DESTROY: u32 = WM_APP + 20;
+/// From a focus proxy: wParam = item id, lParam = 0 to use it, -1 / 1 to move a segment left / right.
+const WM_CARD_KEY: u32 = WM_APP + 21;
+/// From a focus proxy that gained (lParam 1) or lost (0) the focus: wParam = item id.
+const WM_CARD_FOCUS: u32 = WM_APP + 22;
+const PROXY_CLASS: PCWSTR = w!("TickTrayFocus");
+const PROXY_TOGGLE: isize = 1;
+const PROXY_SEGMENT: isize = 2;
+const PROXY_BUTTON: isize = 3;
 const OPEN_MS: f32 = 220.0;
 const CLOSE_MS: f32 = 150.0;
 const TOGGLE_MS: f32 = 160.0;
@@ -205,7 +215,42 @@ impl Ui {
     }
 
     pub fn add(&mut self, id: u32, r: R, kind: Kind) {
-        self.items.push(Item { id, r, kind, visible: true });
+        let proxy = match &kind {
+            Kind::Toggle { .. } => self.proxy(id, PROXY_TOGGLE, ""),
+            Kind::Segment { .. } => self.proxy(id, PROXY_SEGMENT, ""),
+            Kind::Button { text, .. } => self.proxy(id, PROXY_BUTTON, text),
+            _ => None,
+        };
+        self.items.push(Item { id, r, kind, visible: true, proxy });
+    }
+
+    fn proxy(&self, id: u32, role: isize, label: &str) -> Option<HWND> {
+        let h = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                PROXY_CLASS,
+                &HSTRING::from(label),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                0,
+                0,
+                0,
+                0,
+                Some(self.hwnd),
+                Some(HMENU(id as usize as *mut _)),
+                GetModuleHandleW(None).ok().map(|h| h.into()),
+                None,
+            )
+        };
+        match h {
+            Ok(h) => {
+                unsafe { SetWindowLongPtrW(h, GWLP_USERDATA, role) };
+                Some(h)
+            }
+            Err(e) => {
+                crate::log::error(&format!("could not create a focus proxy: {e}"));
+                None
+            }
+        }
     }
 
     pub fn text(&mut self, r: R, text: &str, size: f32, bold: bool, muted: bool) {
@@ -324,6 +369,9 @@ impl Ui {
     pub fn show(&mut self, id: u32, visible: bool) {
         if let Some(item) = self.item_mut(id) {
             item.visible = visible;
+            if let Some(p) = item.proxy {
+                let _ = unsafe { ShowWindow(p, if visible { SW_SHOWNA } else { SW_HIDE }) };
+            }
         }
         self.place_edits();
         self.invalidate();
@@ -382,6 +430,21 @@ impl Ui {
         rr.y >= top - 0.5 && rr.y + rr.h <= bottom + 0.5
     }
 
+    /// Scrolls so that item `id` is fully in view (keyboard focus moved to it).
+    fn reveal(&mut self, id: u32) {
+        let Some(item) = self.item(id) else { return };
+        if !self.scrolls(item) {
+            return;
+        }
+        let rr = self.shown(item);
+        let (top, bottom) = self.clip();
+        if rr.y < top {
+            self.set_scroll(self.scroll - (top - rr.y) - 6.0);
+        } else if rr.y + rr.h > bottom {
+            self.set_scroll(self.scroll + (rr.y + rr.h - bottom) + 6.0);
+        }
+    }
+
     fn set_scroll(&mut self, v: f32) {
         let v = v.clamp(0.0, self.max_scroll());
         if (v - self.scroll).abs() > 0.01 {
@@ -435,7 +498,8 @@ impl Ui {
         let line = self.line_height();
         for item in &self.items {
             let Kind::Field { edit, ltr, suffix } = &item.kind else { continue };
-            let visible = item.visible && self.fully_visible(item);
+            // Scrolled out of view: zero size, but still shown so Tab can reach it (and scroll it in).
+            let in_view = self.fully_visible(item);
             let rr = self.shown(item);
             let (x, y, h) = (self.px(rr.x), self.px(rr.y), self.px(rr.h));
             let pad = self.px(12.0);
@@ -451,8 +515,9 @@ impl Ui {
                 (x + pad, self.px(rr.w) - 2 * pad)
             };
             unsafe {
-                let _ = SetWindowPos(*edit, None, ex, top, ew.max(self.px(14.0)), line, SWP_NOZORDER | SWP_NOACTIVATE);
-                let _ = ShowWindow(*edit, if visible { SW_SHOWNA } else { SW_HIDE });
+                let (w, h) = if in_view { (ew.max(self.px(14.0)), line) } else { (0, 0) };
+                let _ = SetWindowPos(*edit, None, ex, top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = ShowWindow(*edit, if item.visible { SW_SHOWNA } else { SW_HIDE });
             }
         }
     }
@@ -639,6 +704,14 @@ impl Ui {
                         label(text, rr, 13.0, *primary, if *primary { 0xffffff } else { t.text }, true)?;
                     }
                 }
+                if item.proxy.is_some_and(|p| GetFocus() == p) {
+                    let (ring, radius) = match &item.kind {
+                        Kind::Toggle { .. } => (r(rr.x, rr.y + (rr.h - 26.0) / 2.0, 46.0, 26.0), 13.0),
+                        _ => (rr, 10.0),
+                    };
+                    let ring = r(ring.x - 3.0, ring.y - 3.0, ring.w + 6.0, ring.h + 6.0);
+                    rt.DrawRoundedRectangle(&rounded(ring, radius + 3.0), &brush(ACCENT)?, 2.0, None);
+                }
                 if scrolls {
                     rt.PopAxisAlignedClip();
                 }
@@ -763,6 +836,8 @@ pub fn open(spec: Spec, build: impl FnOnce(&mut Ui), content: Box<dyn Content>) 
             ..Default::default()
         };
         RegisterClassW(&wc); // fails harmlessly when already registered
+        let proxy_wc = WNDCLASSW { lpfnWndProc: Some(proxy_proc), hInstance: instance.into(), lpszClassName: PROXY_CLASS, ..Default::default() };
+        RegisterClassW(&proxy_wc);
 
         // A notice goes on the primary monitor, where the tray is; a dialog where the mouse is.
         let mut at = POINT::default();
@@ -924,6 +999,61 @@ fn point(l: LPARAM) -> (i32, i32) {
     ((l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16 & 0xFFFF) as i16 as i32)
 }
 
+/// A click (or Space / Enter / arrow) on item `id`; `opt` is the segment option.
+fn use_item(s: &mut State, id: u32, opt: usize) {
+    let Some(item) = s.ui.item_mut(id) else { return };
+    match &mut item.kind {
+        Kind::Toggle { on, pos, from, start } => {
+            *on = !*on;
+            *from = *pos;
+            *start = Some(Instant::now());
+            s.ui.run_frames();
+        }
+        Kind::Segment { selected, .. } => *selected = opt,
+        Kind::Field { .. } => return,
+        _ => {}
+    }
+    let flow = s.content.click(&mut s.ui, id);
+    act(s, flow);
+}
+
+/// Focus proxies: they draw nothing and only turn keys and focus changes into messages to the card.
+extern "system" fn proxy_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let role = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) };
+    let post = |m: u32, l: isize| unsafe {
+        if let Ok(parent) = GetParent(hwnd) {
+            let _ = PostMessageW(Some(parent), m, WPARAM(GetDlgCtrlID(hwnd) as usize), LPARAM(l));
+        }
+    };
+    match msg {
+        WM_GETDLGCODE => {
+            // A segment takes the arrows; a button takes Enter (so Enter on Cancel cancels).
+            let key = (lp.0 != 0).then(|| unsafe { &*(lp.0 as *const MSG) });
+            let enter = key.is_some_and(|m| m.message == WM_KEYDOWN && m.wParam.0 == VK_RETURN.0 as usize);
+            let code = match role {
+                PROXY_SEGMENT => DLGC_WANTARROWS,
+                PROXY_BUTTON if enter => DLGC_WANTMESSAGE,
+                _ => 0,
+            };
+            LRESULT(code as isize)
+        }
+        WM_KEYDOWN => {
+            match VIRTUAL_KEY(wp.0 as u16) {
+                VK_SPACE | VK_RETURN => post(WM_CARD_KEY, 0),
+                VK_LEFT if role == PROXY_SEGMENT => post(WM_CARD_KEY, -1),
+                VK_RIGHT if role == PROXY_SEGMENT => post(WM_CARD_KEY, 1),
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            post(WM_CARD_FOCUS, (msg == WM_SETFOCUS) as isize);
+            LRESULT(0)
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
 fn act(s: &mut State, flow: Flow) {
     if let Flow::Close = flow {
         s.ui.start_close();
@@ -978,7 +1108,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     s.ui.place_edits();
                     s.ui.invalidate();
                 }
-                (_, EN_SETFOCUS | EN_KILLFOCUS) => s.ui.invalidate(),
+                (_, EN_SETFOCUS) => {
+                    s.ui.reveal(id);
+                    s.ui.invalidate();
+                }
+                (_, EN_KILLFOCUS) => s.ui.invalidate(),
                 _ => {}
             }
             LRESULT(0)
@@ -1079,24 +1213,32 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             let hit = s.ui.hit(s.ui.dip(px), s.ui.dip(py));
             let pressed = s.ui.pressed.take();
             if let (Some((id, opt)), true) = (hit, hit == pressed) {
-                let mut clicked = true;
-                if let Some(item) = s.ui.item_mut(id) {
-                    match &mut item.kind {
-                        Kind::Toggle { on, pos, from, start } => {
-                            *on = !*on;
-                            *from = *pos;
-                            *start = Some(Instant::now());
-                            s.ui.run_frames();
-                        }
-                        Kind::Segment { selected, .. } => *selected = opt,
-                        Kind::Field { .. } => clicked = false,
-                        _ => {}
-                    }
+                use_item(s, id, opt);
+            }
+            s.ui.invalidate();
+            LRESULT(0)
+        }),
+        WM_CARD_KEY => with_state(hwnd, |s| {
+            let id = wp.0 as u32;
+            let step = lp.0;
+            let opt = match s.ui.item(id).map(|i| &i.kind) {
+                Some(Kind::Segment { options, selected, ltr }) if step != 0 => {
+                    // Arrows move the way they point, also in a mirrored (Arabic) segment.
+                    let step = if s.ui.rtl && !ltr { -step } else { step };
+                    (*selected as isize + step).clamp(0, options.len() as isize - 1) as usize
                 }
-                if clicked {
-                    let flow = s.content.click(&mut s.ui, id);
-                    act(s, flow);
-                }
+                Some(Kind::Segment { selected, .. }) => *selected,
+                _ => 0,
+            };
+            if step == 0 || matches!(s.ui.item(id).map(|i| &i.kind), Some(Kind::Segment { selected, .. }) if *selected != opt) {
+                use_item(s, id, opt);
+            }
+            s.ui.invalidate();
+            LRESULT(0)
+        }),
+        WM_CARD_FOCUS => with_state(hwnd, |s| {
+            if lp.0 == 1 {
+                s.ui.reveal(wp.0 as u32);
             }
             s.ui.invalidate();
             LRESULT(0)
