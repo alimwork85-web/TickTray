@@ -49,7 +49,7 @@ const DARK: Theme =
     Theme { card: 0x23252f, text: 0xeceef6, muted: 0x9aa0b4, field: 0x2f323f, line: 0x363948, off: 0x4a4e60, hover: 0x3a3d4d };
 
 /// Apps mode (light/dark), as the settings window of v0.3.4 followed.
-fn apps_dark() -> bool {
+pub fn is_dark() -> bool {
     let mut value = 1u32;
     let mut size = size_of::<u32>() as u32;
     let found = unsafe {
@@ -92,11 +92,13 @@ pub enum Kind {
     /// Red helper text; empty means hidden.
     Error { text: String },
     Line,
+    /// Animated completion badge: completing ring + drawing checkmark (Feature 3).
+    CheckBadge { start: Instant },
     /// An EDIT in a rounded box; `ltr` keeps digits and clock times left-to-right; `suffix` follows the number.
-    Field { edit: HWND, ltr: bool, suffix: String },
+    Field { edit: HWND, ltr: bool, suffix: String, shake_start: Option<Instant> },
     Toggle { on: bool, pos: f32, from: f32, start: Option<Instant> },
-    /// Mutually exclusive options; `ltr` keeps their order in Arabic too.
-    Segment { options: Vec<String>, selected: usize, ltr: bool },
+    /// Mutually exclusive options; `ltr` keeps their order in Arabic too; highlight slides smoothly.
+    Segment { options: Vec<String>, selected: usize, ltr: bool, pos: f32, from: f32, start: Option<Instant> },
     Button { text: String, primary: bool },
 }
 
@@ -120,6 +122,10 @@ pub trait Content {
     fn click(&mut self, ui: &mut Ui, id: u32) -> Flow;
     /// The text of a field changed.
     fn changed(&mut self, _ui: &mut Ui, _id: u32) {}
+    /// Optional periodic timer set via `Ui::set_tick`.
+    fn tick(&mut self, _ui: &mut Ui) -> Flow {
+        Flow::Stay
+    }
     /// Enter.
     fn ok(&mut self, ui: &mut Ui) -> Flow;
 }
@@ -143,11 +149,14 @@ pub struct Ui {
     hover: Option<(u32, usize)>,
     pressed: Option<(u32, usize)>,
     thumb_drag: Option<(f32, f32)>,
-    content_drag: Option<(f32, f32)>,
+    /// `(grab_y, start_scroll, started_dragging)` so touch/finger drag works anywhere in the scroll band.
+    content_drag: Option<(f32, f32, bool)>,
+    d2d: Option<ID2D1Factory>,
     rt: Option<ID2D1HwndRenderTarget>,
     write: Option<IDWriteFactory>,
     // open/close animation
     anim_start: Instant,
+    window_animating: bool,
     closing: bool,
     origin_y: i32,
     /// The field to focus once the card is on screen.
@@ -156,6 +165,7 @@ pub struct Ui {
 }
 
 const FRAME_TIMER: usize = 1;
+const CONTENT_TICK_TIMER: usize = 2;
 /// Window extra bytes: text and field colours, then the field brush (see WM_CTLCOLOREDIT).
 const EXTRA_COLORS: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(0);
 const EXTRA_BRUSH: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(8);
@@ -171,9 +181,31 @@ const PROXY_BUTTON: isize = 3;
 const OPEN_MS: f32 = 220.0;
 const CLOSE_MS: f32 = 150.0;
 const TOGGLE_MS: f32 = 160.0;
+const SEGMENT_MS: f32 = 200.0;
+const SHAKE_MS: f32 = 320.0;
+const BADGE_RING_MS: f32 = 420.0;
+const BADGE_CHECK_START_MS: f32 = 300.0;
+const BADGE_CHECK_MS: f32 = 360.0;
 
 fn out_cubic(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
+
+fn segment_slot(selected: usize, len: usize, rtl: bool, ltr: bool) -> f32 {
+    if rtl && !ltr {
+        len.saturating_sub(1).saturating_sub(selected) as f32
+    } else {
+        selected as f32
+    }
+}
+
+fn shake_offset(start: Option<Instant>) -> f32 {
+    let Some(s) = start else { return 0.0 };
+    let p = s.elapsed().as_secs_f32() * 1000.0 / SHAKE_MS;
+    if p >= 1.0 {
+        return 0.0;
+    }
+    (p * 3.0 * std::f32::consts::TAU).sin() * (1.0 - p) * 6.0
 }
 
 fn color(c: u32) -> D2D1_COLOR_F {
@@ -303,7 +335,7 @@ impl Ui {
                 SendMessageW(edit, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(cue.as_ptr() as isize)));
             }
         }
-        self.add(id, r, Kind::Field { edit, ltr, suffix: suffix.into() });
+        self.add(id, r, Kind::Field { edit, ltr, suffix: suffix.into(), shake_start: None });
     }
 
     pub fn toggle(&mut self, id: u32, r: R, on: bool) {
@@ -312,8 +344,13 @@ impl Ui {
     }
 
     pub fn segment(&mut self, id: u32, r: R, options: &[&str], selected: usize, ltr: bool) {
-        let options = options.iter().map(|s| s.to_string()).collect();
-        self.add(id, r, Kind::Segment { options, selected, ltr });
+        let options: Vec<String> = options.iter().map(|s| s.to_string()).collect();
+        let pos = segment_slot(selected, options.len(), self.rtl, ltr);
+        self.add(id, r, Kind::Segment { options, selected, ltr, pos, from: pos, start: None });
+    }
+
+    pub fn check_badge(&mut self, r: R) {
+        self.add(0, r, Kind::CheckBadge { start: Instant::now() });
     }
 
     pub fn button(&mut self, id: u32, r: R, text: &str, primary: bool) {
@@ -326,6 +363,7 @@ impl Ui {
         self.items.iter().find(|i| i.id == id)
     }
 
+    #[allow(dead_code)]
     pub fn kind_mut(&mut self, id: u32) -> Option<&mut Kind> {
         self.item_mut(id).map(|i| &mut i.kind)
     }
@@ -382,6 +420,41 @@ impl Ui {
         self.invalidate();
     }
 
+    pub fn set_text(&mut self, id: u32, message: &str) {
+        if let Some(Item { kind: Kind::Text { text, .. }, .. }) = self.item_mut(id) {
+            if *text == message {
+                return;
+            }
+            *text = message.into();
+        }
+        self.invalidate();
+    }
+
+    /// Animates a brief horizontal error shake on field `id`.
+    pub fn shake(&mut self, id: u32) {
+        if let Some(Item { kind: Kind::Field { shake_start, .. }, .. }) = self.item_mut(id) {
+            *shake_start = Some(Instant::now());
+            self.run_frames();
+        }
+    }
+
+    /// Programmatically selects a segment option with its sliding animation.
+    pub fn select_segment(&mut self, id: u32, opt: usize) {
+        let mut animate = false;
+        if let Some(Item { kind: Kind::Segment { options, selected, pos, from, start, .. }, .. }) = self.item_mut(id) {
+            let opt = opt.min(options.len().saturating_sub(1));
+            if *selected != opt {
+                *from = *pos;
+                *selected = opt;
+                *start = Some(Instant::now());
+                animate = true;
+            }
+        }
+        if animate {
+            self.run_frames();
+        }
+    }
+
     pub fn show(&mut self, id: u32, visible: bool) {
         if let Some(item) = self.item_mut(id) {
             item.visible = visible;
@@ -406,6 +479,15 @@ impl Ui {
 
     pub fn invalidate(&self) {
         let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
+    }
+
+    pub fn set_tick(&self, ms: u32) {
+        unsafe { SetTimer(Some(self.hwnd), CONTENT_TICK_TIMER, ms, None) };
+    }
+
+    #[allow(dead_code)]
+    pub fn clear_tick(&self) {
+        let _ = unsafe { KillTimer(Some(self.hwnd), CONTENT_TICK_TIMER) };
     }
 
     // ---- geometry ---------------------------------------------------------------------------------------
@@ -513,10 +595,11 @@ impl Ui {
     fn place_edits(&self) {
         let line = self.line_height();
         for item in &self.items {
-            let Kind::Field { edit, ltr, suffix } = &item.kind else { continue };
+            let Kind::Field { edit, ltr, suffix, shake_start } = &item.kind else { continue };
             // Scrolled out of view: zero size, but still shown so Tab can reach it (and scroll it in).
             let in_view = self.fully_visible(item);
-            let rr = self.shown(item);
+            let mut rr = self.shown(item);
+            rr.x += shake_offset(*shake_start);
             let (x, y, h) = (self.px(rr.x), self.px(rr.y), self.px(rr.h));
             let pad = self.px(12.0);
             let top = y + (h - line) / 2;
@@ -557,7 +640,7 @@ impl Ui {
                     }
                     Some((item.id, i.min(n - 1)))
                 }
-                Kind::Text { .. } | Kind::Error { .. } | Kind::Line => None,
+                Kind::Text { .. } | Kind::Error { .. } | Kind::Line | Kind::CheckBadge { .. } => None,
                 _ => Some((item.id, 0)),
             };
         }
@@ -613,8 +696,11 @@ fn text_layout(
 
 impl Ui {
     fn paint(&mut self) -> Result<()> {
+        if self.d2d.is_none() {
+            self.d2d = Some(unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? });
+        }
         if self.rt.is_none() {
-            let d2d: ID2D1Factory = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+            let d2d = self.d2d.as_ref().unwrap();
             let mut rc = RECT::default();
             unsafe { GetClientRect(self.hwnd, &mut rc)? };
             let props = D2D1_RENDER_TARGET_PROPERTIES { dpiX: self.dpi as f32, dpiY: self.dpi as f32, ..Default::default() };
@@ -625,6 +711,7 @@ impl Ui {
             };
             self.rt = Some(unsafe { d2d.CreateHwndRenderTarget(&props, &hwnd_props)? });
         }
+        let d2d = self.d2d.clone().unwrap();
         let rt = self.rt.clone().unwrap();
         let write = self.write.clone().unwrap();
         let t = self.theme;
@@ -656,12 +743,99 @@ impl Ui {
                     Kind::Error { text } if !text.is_empty() => label(text, rr, 12.0, false, ERROR, false)?,
                     Kind::Error { .. } => {}
                     Kind::Line => rt.FillRectangle(&r(rr.x, rr.y, rr.w, 1.0).d2d(), &brush(t.line)?),
-                    Kind::Field { edit, ltr, suffix } => {
-                        rt.FillRoundedRectangle(&rounded(rr, 9.0), &brush(t.field)?);
+                    Kind::CheckBadge { start } => {
+                        let ms = start.elapsed().as_secs_f32() * 1000.0;
+                        let ring_p = out_cubic(ms / BADGE_RING_MS);
+                        let check_p = out_cubic((ms - BADGE_CHECK_START_MS) / BADGE_CHECK_MS);
+                        let cx = rr.x + rr.w / 2.0;
+                        let cy = rr.y + rr.h / 2.0;
+                        let rad = rr.w.min(rr.h) / 2.0 - 2.5;
+                        let sw = 3.0;
+                        let pt = |x: f32, y: f32| {
+                            let mut p = D2D1_ELLIPSE::default().point;
+                            p.x = x;
+                            p.y = y;
+                            p
+                        };
+                        let ell = D2D1_ELLIPSE { point: pt(cx, cy), radiusX: rad, radiusY: rad };
+                        // Soft translucent purple disc fading in as the ring completes.
+                        let mut fill_col = color(ACCENT);
+                        fill_col.a = 0.14 * ring_p;
+                        let fill_brush = rt.CreateSolidColorBrush(&fill_col, None)?;
+                        rt.FillEllipse(&ell, &fill_brush);
+                        rt.DrawEllipse(&ell, &brush(t.line)?, sw, None);
+
+                        let stops = [
+                            D2D1_GRADIENT_STOP { position: 0.0, color: color(ACCENT) },
+                            D2D1_GRADIENT_STOP { position: 1.0, color: color(0x8b3dd6) },
+                        ];
+                        let stop_col = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+                        let grad = rt.CreateLinearGradientBrush(
+                            &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: pt(cx - rad, cy - rad), endPoint: pt(cx + rad, cy + rad) },
+                            None,
+                            &stop_col,
+                        )?;
+                        let round = d2d.CreateStrokeStyle(
+                            &D2D1_STROKE_STYLE_PROPERTIES {
+                                startCap: D2D1_CAP_STYLE_ROUND,
+                                endCap: D2D1_CAP_STYLE_ROUND,
+                                lineJoin: D2D1_LINE_JOIN_ROUND,
+                                ..Default::default()
+                            },
+                            None,
+                        )?;
+                        if ring_p >= 0.999 {
+                            rt.DrawEllipse(&ell, &grad, sw, None);
+                        } else if ring_p > 0.01 {
+                            let angle = ring_p * std::f32::consts::TAU;
+                            let path = d2d.CreatePathGeometry()?;
+                            let sink = path.Open()?;
+                            sink.BeginFigure(pt(cx, cy - rad), D2D1_FIGURE_BEGIN_HOLLOW);
+                            sink.AddArc(&D2D1_ARC_SEGMENT {
+                                point: pt(cx + rad * angle.sin(), cy - rad * angle.cos()),
+                                size: D2D_SIZE_F { width: rad, height: rad },
+                                rotationAngle: 0.0,
+                                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                                arcSize: if ring_p > 0.5 { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+                            });
+                            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                            sink.Close()?;
+                            rt.DrawGeometry(&path, &grad, sw, &round);
+                        }
+                        if check_p > 0.01 {
+                            // Two-segment checkmark progressively drawn from p0 -> p1 -> p2.
+                            let (x0, y0) = (cx - rad * 0.42, cy + rad * 0.04);
+                            let (x1, y1) = (cx - rad * 0.08, cy + rad * 0.36);
+                            let (x2, y2) = (cx + rad * 0.46, cy - rad * 0.32);
+                            let l1 = ((x1 - x0).hypot(y1 - y0)).max(0.001);
+                            let l2 = ((x2 - x1).hypot(y2 - y1)).max(0.001);
+                            let dist = check_p * (l1 + l2);
+                            let path = d2d.CreatePathGeometry()?;
+                            let sink = path.Open()?;
+                            sink.BeginFigure(pt(x0, y0), D2D1_FIGURE_BEGIN_HOLLOW);
+                            if dist <= l1 {
+                                let k = dist / l1;
+                                sink.AddLine(pt(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k));
+                            } else {
+                                sink.AddLine(pt(x1, y1));
+                                let k = ((dist - l1) / l2).clamp(0.0, 1.0);
+                                sink.AddLine(pt(x1 + (x2 - x1) * k, y1 + (y2 - y1) * k));
+                            }
+                            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                            sink.Close()?;
+                            rt.DrawGeometry(&path, &grad, 2.8, &round);
+                        }
+                    }
+                    Kind::Field { edit, ltr, suffix, shake_start } => {
+                        let dx = shake_offset(*shake_start);
+                        let fr = r(rr.x + dx, rr.y, rr.w, rr.h);
+                        rt.FillRoundedRectangle(&rounded(fr, 9.0), &brush(t.field)?);
                         let focused = GetFocus() == *edit;
-                        if focused || hover(0) {
-                            let ring = r(rr.x + 0.5, rr.y + 0.5, rr.w - 1.0, rr.h - 1.0);
-                            rt.DrawRoundedRectangle(&rounded(ring, 9.0), &brush(if focused { ACCENT } else { t.line })?, 1.0, None);
+                        let shaking = shake_start.is_some();
+                        if shaking || focused || hover(0) {
+                            let ring = r(fr.x + 0.5, fr.y + 0.5, fr.w - 1.0, fr.h - 1.0);
+                            let border_c = if shaking { ERROR } else if focused { ACCENT } else { t.line };
+                            rt.DrawRoundedRectangle(&rounded(ring, 9.0), &brush(border_c)?, if shaking { 1.4 } else { 1.0 }, None);
                         }
                         if *ltr && !suffix.is_empty() {
                             // Right after the number, which place_edits centred with it.
@@ -670,10 +844,10 @@ impl Ui {
                             let mut p = POINT { x: er.right, y: er.top };
                             let _ = ScreenToClient(self.hwnd, &mut p);
                             let x = self.dip(p.x);
-                            let l = text_layout(&write, suffix, 13.0, false, 200.0, rr.h, false, false)?;
+                            let l = text_layout(&write, suffix, 13.0, false, 200.0, fr.h, false, false)?;
                             let mut o = D2D1_ELLIPSE::default().point;
                             o.x = x;
-                            o.y = rr.y;
+                            o.y = fr.y;
                             rt.DrawTextLayout(o, &l, &brush(t.muted)?, D2D1_DRAW_TEXT_OPTIONS_NONE);
                         }
                     }
@@ -695,18 +869,27 @@ impl Ui {
                         };
                         rt.FillEllipse(&knob, &brush(0xffffff)?);
                     }
-                    Kind::Segment { options, selected, ltr } => {
+                    Kind::Segment { options, selected, ltr, pos, .. } => {
                         rt.FillRoundedRectangle(&rounded(rr, 10.0), &brush(t.field)?);
                         let n = options.len().max(1) as f32;
                         let ow = (rr.w - 6.0) / n;
-                        for (i, text) in options.iter().enumerate() {
-                            let slot = if self.rtl && !ltr { options.len() - 1 - i } else { i };
-                            let cell = r(rr.x + 3.0 + ow * slot as f32, rr.y + 3.0, ow, rr.h - 6.0);
-                            let on = i == *selected;
-                            if on || hover(i) {
-                                rt.FillRoundedRectangle(&rounded(cell, 8.0), &brush(if on { ACCENT } else { t.hover })?);
+                        // Hover highlight on non-selected cells.
+                        for i in 0..options.len() {
+                            if i != *selected && hover(i) {
+                                let slot = segment_slot(i, options.len(), self.rtl, *ltr);
+                                let cell = r(rr.x + 3.0 + ow * slot, rr.y + 3.0, ow, rr.h - 6.0);
+                                rt.FillRoundedRectangle(&rounded(cell, 8.0), &brush(t.hover)?);
                             }
-                            label(text, cell, 12.5, on, if on { 0xffffff } else { t.text }, true)?;
+                        }
+                        // Sliding selection pill.
+                        let active = r(rr.x + 3.0 + ow * *pos, rr.y + 3.0, ow, rr.h - 6.0);
+                        rt.FillRoundedRectangle(&rounded(active, 8.0), &brush(ACCENT)?);
+                        for (i, text) in options.iter().enumerate() {
+                            let slot = segment_slot(i, options.len(), self.rtl, *ltr);
+                            let cell = r(rr.x + 3.0 + ow * slot, rr.y + 3.0, ow, rr.h - 6.0);
+                            let blend = (1.0 - (slot - *pos).abs()).clamp(0.0, 1.0);
+                            let ink = mix(t.text, 0xffffff, blend);
+                            label(text, cell, 12.5, i == *selected, ink, true)?;
                         }
                     }
                     Kind::Button { text, primary } => {
@@ -733,6 +916,10 @@ impl Ui {
                 }
             }
             if let Some(th) = self.thumb() {
+                let (top, bottom) = self.clip();
+                let sep = brush(t.line)?;
+                rt.FillRectangle(&r(0.0, top, self.width, 1.0).d2d(), &sep);
+                rt.FillRectangle(&r(0.0, bottom - 1.0, self.width, 1.0).d2d(), &sep);
                 rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: th.d2d(), radiusX: 3.0, radiusY: 3.0 }, &brush(t.off)?);
             }
             match rt.EndDraw(None, None) {
@@ -745,44 +932,89 @@ impl Ui {
         }
     }
 
-    /// Advances the toggle animations; true while any is still moving.
-    fn step_toggles(&mut self) -> bool {
+    /// Advances toggle, segment, shake, and badge animations; true while any is still moving.
+    fn step_items(&mut self) -> bool {
         let mut moving = false;
+        let mut needs_place = false;
+        let rtl = self.rtl;
         for item in &mut self.items {
-            if let Kind::Toggle { on, pos, from, start: Some(s) } = &mut item.kind {
-                let t = s.elapsed().as_secs_f32() * 1000.0 / TOGGLE_MS;
-                let end = if *on { 1.0 } else { 0.0 };
-                *pos = *from + (end - *from) * out_cubic(t);
-                if t >= 1.0 {
-                    item.kind = Kind::Toggle { on: *on, pos: end, from: end, start: None };
-                } else {
-                    moving = true;
+            match &mut item.kind {
+                Kind::Toggle { on, pos, from, start: Some(s) } => {
+                    let t = s.elapsed().as_secs_f32() * 1000.0 / TOGGLE_MS;
+                    let end = if *on { 1.0 } else { 0.0 };
+                    *pos = *from + (end - *from) * out_cubic(t);
+                    if t >= 1.0 {
+                        *pos = end;
+                        *from = end;
+                        item.kind = Kind::Toggle { on: *on, pos: end, from: end, start: None };
+                    } else {
+                        moving = true;
+                    }
                 }
+                Kind::Segment { options, selected, ltr, pos, from, start } if start.is_some() => {
+                    let t = start.unwrap().elapsed().as_secs_f32() * 1000.0 / SEGMENT_MS;
+                    let end = segment_slot(*selected, options.len(), rtl, *ltr);
+                    *pos = *from + (end - *from) * out_cubic(t);
+                    if t >= 1.0 {
+                        *pos = end;
+                        *from = end;
+                        *start = None;
+                    } else {
+                        moving = true;
+                    }
+                }
+                Kind::Field { shake_start, .. } if shake_start.is_some() => {
+                    let ms = shake_start.unwrap().elapsed().as_secs_f32() * 1000.0;
+                    needs_place = true;
+                    if ms >= SHAKE_MS {
+                        *shake_start = None;
+                    } else {
+                        moving = true;
+                    }
+                }
+                Kind::CheckBadge { start } => {
+                    if start.elapsed().as_secs_f32() * 1000.0 < BADGE_CHECK_START_MS + BADGE_CHECK_MS {
+                        moving = true;
+                    }
+                }
+                _ => {}
             }
+        }
+        if needs_place {
+            self.place_edits();
         }
         moving
     }
 
-    /// Fade + slide; true while it runs.
+    /// Fade + slide; true while it runs. Stops touching window position once done so dragging sticks.
     fn step_window(&mut self) -> bool {
+        if !self.window_animating {
+            return false;
+        }
         let ms = self.anim_start.elapsed().as_secs_f32() * 1000.0;
         let (t, alpha, dy) = if self.closing {
-            let t = out_cubic(ms / CLOSE_MS);
-            (ms / CLOSE_MS, 1.0 - t, 12.0 * t)
+            let p = (ms / CLOSE_MS).clamp(0.0, 1.0);
+            let e = out_cubic(p);
+            (p, 1.0 - e, 12.0 * e)
         } else {
-            let t = out_cubic(ms / OPEN_MS);
-            (ms / OPEN_MS, t, 18.0 * (1.0 - t))
+            let p = (ms / OPEN_MS).clamp(0.0, 1.0);
+            let e = out_cubic(p);
+            (p, e, 18.0 * (1.0 - e))
         };
         unsafe {
-            let _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), (alpha * 255.0) as u8, LWA_ALPHA);
+            let _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), (alpha * 255.0).round() as u8, LWA_ALPHA);
             let mut wr = RECT::default();
             let _ = GetWindowRect(self.hwnd, &mut wr);
             let _ = SetWindowPos(self.hwnd, None, wr.left, self.origin_y + self.px(dy), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
-        if t >= 1.0 && self.closing {
-            let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CARD_DESTROY, WPARAM(0), LPARAM(0)) };
+        if t >= 1.0 {
+            self.window_animating = false;
+            if self.closing {
+                let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CARD_DESTROY, WPARAM(0), LPARAM(0)) };
+            }
+            return false;
         }
-        t < 1.0
+        true
     }
 
     fn start_close(&mut self) {
@@ -790,6 +1022,8 @@ impl Ui {
             return;
         }
         self.closing = true;
+        self.clear_tick();
+        self.window_animating = true;
         self.anim_start = Instant::now();
         let mut wr = RECT::default();
         let _ = unsafe { GetWindowRect(self.hwnd, &mut wr) };
@@ -897,7 +1131,7 @@ pub fn open(spec: Spec, build: impl FnOnce(&mut Ui), content: Box<dyn Content>) 
         let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA);
         let corner = DWMWCP_ROUND.0 as u32;
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const corner).cast(), 4);
-        let dark = apps_dark();
+        let dark = is_dark();
         let theme = if dark { DARK } else { LIGHT };
         let dark_mode: u32 = dark.into();
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const dark_mode).cast(), 4);
@@ -920,9 +1154,11 @@ pub fn open(spec: Spec, build: impl FnOnce(&mut Ui), content: Box<dyn Content>) 
             pressed: None,
             thumb_drag: None,
             content_drag: None,
+            d2d: None,
             rt: None,
             write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok(),
             anim_start: Instant::now(),
+            window_animating: true,
             closing: false,
             origin_y: y,
             want_focus: None,
@@ -1025,7 +1261,14 @@ fn use_item(s: &mut State, id: u32, opt: usize) {
             *start = Some(Instant::now());
             s.ui.run_frames();
         }
-        Kind::Segment { selected, .. } => *selected = opt,
+        Kind::Segment { selected, pos, from, start, .. } => {
+            if *selected != opt {
+                *from = *pos;
+                *selected = opt;
+                *start = Some(Instant::now());
+                s.ui.run_frames();
+            }
+        }
         Kind::Field { .. } => return,
         _ => {}
     }
@@ -1043,13 +1286,13 @@ extern "system" fn proxy_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> L
     };
     match msg {
         WM_GETDLGCODE => {
-            // A segment takes the arrows; a button takes Enter (so Enter on Cancel cancels).
+            // A segment takes arrows; buttons take Enter; all proxies take scroll navigation keys.
             let key = (lp.0 != 0).then(|| unsafe { &*(lp.0 as *const MSG) });
             let enter = key.is_some_and(|m| m.message == WM_KEYDOWN && m.wParam.0 == VK_RETURN.0 as usize);
             let code = match role {
                 PROXY_SEGMENT => DLGC_WANTARROWS,
                 PROXY_BUTTON if enter => DLGC_WANTMESSAGE,
-                _ => 0,
+                _ => DLGC_WANTARROWS,
             };
             LRESULT(code as isize)
         }
@@ -1058,6 +1301,11 @@ extern "system" fn proxy_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> L
                 VK_SPACE | VK_RETURN => post(WM_CARD_KEY, 0),
                 VK_LEFT if role == PROXY_SEGMENT => post(WM_CARD_KEY, -1),
                 VK_RIGHT if role == PROXY_SEGMENT => post(WM_CARD_KEY, 1),
+                VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_HOME | VK_END => unsafe {
+                    if let Ok(parent) = GetParent(hwnd) {
+                        let _ = PostMessageW(Some(parent), WM_KEYDOWN, wp, lp);
+                    }
+                },
                 _ => {}
             }
             LRESULT(0)
@@ -1096,11 +1344,31 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         }),
         WM_TIMER if wp.0 == FRAME_TIMER => with_state(hwnd, |s| {
             let a = s.ui.step_window();
-            let b = s.ui.step_toggles();
+            let b = s.ui.step_items();
             if !a && !b {
                 let _ = unsafe { KillTimer(Some(hwnd), FRAME_TIMER) };
             }
             s.ui.invalidate();
+            LRESULT(0)
+        }),
+        WM_TIMER if wp.0 == CONTENT_TICK_TIMER => with_state(hwnd, |s| {
+            if !s.ui.closing {
+                let flow = s.content.tick(&mut s.ui);
+                act(s, flow);
+            }
+            LRESULT(0)
+        }),
+        WM_ENTERSIZEMOVE => with_state(hwnd, |s| {
+            if !s.ui.closing && s.ui.window_animating {
+                s.ui.window_animating = false;
+                let _ = unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA) };
+            }
+            LRESULT(0)
+        }),
+        WM_EXITSIZEMOVE => with_state(hwnd, |s| {
+            let mut wr = RECT::default();
+            let _ = unsafe { GetWindowRect(hwnd, &mut wr) };
+            s.ui.origin_y = wr.top;
             LRESULT(0)
         }),
         // From the window's extra bytes, so it works inside other handlers too (focus changes repaint).
@@ -1177,8 +1445,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 let th = s.ui.thumb().map_or(1.0, |t| t.h);
                 let per = s.ui.max_scroll() / ((bottom - top) - th).max(1.0);
                 s.ui.set_scroll(start + (y - grab) * per);
-            } else if let Some((grab, start)) = s.ui.content_drag {
-                s.ui.set_scroll(start - (y - grab));
+            } else if let Some((grab, start, ref mut dragging)) = s.ui.content_drag {
+                if !*dragging && (y - grab).abs() >= 6.0 {
+                    *dragging = true;
+                    s.ui.pressed = None;
+                }
+                if *dragging {
+                    s.ui.set_scroll(start - (y - grab));
+                }
             }
             let hover = s.ui.hit(x, y);
             if hover != s.ui.hover {
@@ -1209,15 +1483,20 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     let _ = SetFocus(Some(hwnd));
                 }
             }
+            let (top, bottom) = s.ui.clip();
+            let in_scroll = s.ui.max_scroll() > 0.0 && y >= top && y <= bottom;
             if s.ui.thumb().is_some_and(|t| x >= t.x - 6.0 && x <= t.x + t.w + 6.0 && y >= t.y && y <= t.y + t.h) {
                 s.ui.thumb_drag = Some((y, s.ui.scroll));
             } else if let Some(hit) = s.ui.hit(x, y) {
                 s.ui.pressed = Some(hit);
+                if in_scroll {
+                    s.ui.content_drag = Some((y, s.ui.scroll, false));
+                }
                 if let Some(Kind::Field { .. }) = s.ui.item(hit.0).map(|i| &i.kind) {
                     s.ui.focus(hit.0);
                 }
-            } else {
-                s.ui.content_drag = Some((y, s.ui.scroll));
+            } else if in_scroll {
+                s.ui.content_drag = Some((y, s.ui.scroll, true));
             }
             s.ui.invalidate();
             LRESULT(0)
@@ -1239,7 +1518,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             let id = wp.0 as u32;
             let step = lp.0;
             let opt = match s.ui.item(id).map(|i| &i.kind) {
-                Some(Kind::Segment { options, selected, ltr }) if step != 0 => {
+                Some(Kind::Segment { options, selected, ltr, .. }) if step != 0 => {
                     // Arrows move the way they point, also in a mirrored (Arabic) segment.
                     let step = if s.ui.rtl && !ltr { -step } else { step };
                     (*selected as isize + step).clamp(0, options.len() as isize - 1) as usize
@@ -1267,8 +1546,20 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_DPICHANGED => with_state(hwnd, |s| {
             s.ui.dpi = (wp.0 & 0xFFFF) as u32;
             let rc = unsafe { &*(lp.0 as *const RECT) };
-            let _ = unsafe { SetWindowPos(hwnd, None, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE) };
-            s.ui.origin_y = rc.top;
+            let monitor = unsafe { MonitorFromRect(rc, MONITOR_DEFAULTTONEAREST) };
+            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let _ = unsafe { GetMonitorInfoW(monitor, &mut info) };
+            let work = info.rcWork;
+            let scale = s.ui.dpi as f32 / 96.0;
+            let max_h = (work.bottom - work.top) as f32 / scale - 40.0;
+            s.ui.view_h = s.ui.height.min(max_h.max(s.ui.scroll_top + (s.ui.height - s.ui.scroll_bottom) + 60.0));
+            s.ui.scroll = s.ui.scroll.clamp(0.0, s.ui.max_scroll());
+            let w = (s.ui.width * scale).round() as i32;
+            let h = (s.ui.view_h * scale).round() as i32;
+            let x = rc.left.clamp(work.left, (work.right - w).max(work.left));
+            let y = rc.top.clamp(work.top, (work.bottom - h).max(work.top));
+            let _ = unsafe { SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE) };
+            s.ui.origin_y = y;
             s.ui.rt = None; // recreated at the new size and DPI on the next paint
             s.ui.set_font();
             s.ui.place_edits();

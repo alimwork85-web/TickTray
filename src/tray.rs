@@ -1,10 +1,12 @@
 // The notification-area icon: add, update (icon + tooltip), re-add after Explorer restarts, remove.
 use crate::icon::{self, Face};
 use windows::Win32::{
-    Foundation::HWND,
+    Foundation::{HWND, POINT, RECT},
+    Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint, MonitorFromRect},
     UI::{
+        HiDpi::{GetDpiForMonitor, GetDpiForWindow, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI},
         Shell::*,
-        WindowsAndMessaging::{DestroyIcon, GetSystemMetrics, HICON, SM_CXSMICON, WM_APP},
+        WindowsAndMessaging::{DestroyIcon, HICON, SM_CXSMICON, WM_APP},
     },
 };
 
@@ -15,20 +17,68 @@ pub struct Tray {
     hwnd: HWND,
     icon: HICON,
     face: Option<Face>,
+    icon_px: i32,
     tip: String,
+    /// When true, omits NIF_SHOWTIP so Windows sends NIN_POPUPOPEN/NIN_POPUPCLOSE for our hover card
+    /// while still keeping szTip populated via NIF_TIP for screen readers.
+    custom_popup: bool,
+}
+
+/// Small icon pixel size for a given DPI (16 at 100%, 20 at 125%, 24 at 150%, 32 at 200%).
+pub fn icon_size_for_dpi(dpi: u32) -> i32 {
+    unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi.max(96)) }.max(16)
 }
 
 impl Tray {
     pub fn new(hwnd: HWND) -> Self {
-        Self { hwnd, icon: HICON::default(), face: None, tip: String::new() }
+        Self { hwnd, icon: HICON::default(), face: None, icon_px: 0, tip: String::new(), custom_popup: true }
+    }
+
+    /// Screen rectangle of the notification icon, used to anchor the hover card.
+    pub fn rect(&self) -> Option<RECT> {
+        let ident = NOTIFYICONIDENTIFIER {
+            cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
+            hWnd: self.hwnd,
+            uID: ID,
+            ..Default::default()
+        };
+        unsafe { Shell_NotifyIconGetRect(&ident) }.ok()
+    }
+
+    /// Falls back to the standard Windows text tooltip if creating the custom hover card fails.
+    pub fn set_custom_popup(&mut self, enabled: bool) {
+        if self.custom_popup == enabled {
+            return;
+        }
+        self.custom_popup = enabled;
+        let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &self.data()) };
+    }
+
+    fn current_dpi(&self) -> u32 {
+        unsafe {
+            let monitor = match self.rect() {
+                Some(rc) => MonitorFromRect(&rc, MONITOR_DEFAULTTOPRIMARY),
+                None => MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY),
+            };
+            let (mut x, mut y) = (0u32, 0u32);
+            if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y).is_ok() && x >= 96 {
+                return x;
+            }
+            let w_dpi = GetDpiForWindow(self.hwnd);
+            if w_dpi >= 96 { w_dpi } else { 96 }
+        }
     }
 
     fn data(&self) -> NOTIFYICONDATAW {
+        let mut flags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        if !self.custom_popup {
+            flags |= NIF_SHOWTIP;
+        }
         let mut d = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: self.hwnd,
             uID: ID,
-            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP,
+            uFlags: flags,
             uCallbackMessage: CALLBACK,
             hIcon: self.icon,
             ..Default::default()
@@ -50,17 +100,20 @@ impl Tray {
         }
     }
 
-    /// Shows `face` and `tip`; the icon is redrawn only when the face changed.
+    /// Shows `face` and `tip`; the icon is redrawn when the face or target DPI icon size changed.
     pub fn set(&mut self, face: Face, tip: &str) {
-        let redraw = self.face.as_ref() != Some(&face);
+        let px = icon_size_for_dpi(self.current_dpi());
+        let redraw = self.face.as_ref() != Some(&face) || self.icon_px != px;
         if !redraw && self.tip == tip {
             return;
         }
         let old = self.icon;
         if redraw {
-            let px = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
             match icon::render(&face, px) {
-                Ok(h) => self.icon = h,
+                Ok(h) => {
+                    self.icon = h;
+                    self.icon_px = px;
+                }
                 Err(e) => crate::log::error(&format!("tray icon render failed: {e}")),
             }
             self.face = Some(face);
@@ -88,9 +141,10 @@ impl Tray {
         }
     }
 
-    /// Forces a redraw at the next `set` (after a DPI change, say).
+    /// Forces a redraw at the next `set` (after a DPI change or taskbar restart).
     pub fn invalidate(&mut self) {
         self.face = None;
+        self.icon_px = 0;
     }
 }
 
@@ -102,5 +156,19 @@ impl Drop for Tray {
                 let _ = DestroyIcon(self.icon);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_size_scales_with_dpi() {
+        assert_eq!(icon_size_for_dpi(96), 16);
+        assert_eq!(icon_size_for_dpi(120), 20);
+        assert_eq!(icon_size_for_dpi(144), 24);
+        assert_eq!(icon_size_for_dpi(168), 28);
+        assert_eq!(icon_size_for_dpi(192), 32);
     }
 }

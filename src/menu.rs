@@ -38,6 +38,8 @@ pub const SETTINGS: u32 = 8;
 pub const QUIT: u32 = 9;
 /// QUICK + index into core::QUICK_MINUTES.
 pub const QUICK: u32 = 100;
+/// RECENT + index into config.recent_timers.
+pub const RECENT: u32 = 200;
 
 const SEPARATOR: usize = usize::MAX;
 
@@ -158,6 +160,9 @@ impl Look {
             let icon = format(w!("Segoe Fluent Icons"), 16.0, w!("en-us"))?;
             icon.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
             let text = format(w!("Segoe UI Variable Text"), 14.0, if rtl { w!("ar-sa") } else { w!("en-us") })?;
+            let sign = write.CreateEllipsisTrimmingSign(&text)?;
+            let trim = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() };
+            text.SetTrimming(&trim, &sign)?;
             if rtl {
                 text.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT)?;
             }
@@ -346,7 +351,7 @@ pub fn handle(msg: u32, l: LPARAM) -> Option<LRESULT> {
             }
             let line = m.itemData == SEPARATOR;
             let width = look.rows.get(m.itemData).map_or(0.0, |r| look.text_width(&r.text));
-            m.itemWidth = look.px((TEXT + width + END).max(180.0));
+            m.itemWidth = look.px((TEXT + width + END).clamp(180.0, 300.0));
             m.itemHeight = look.px(if line { LINE } else { HEIGHT });
             return Some(LRESULT(1));
         }

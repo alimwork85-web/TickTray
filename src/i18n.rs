@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const STRINGS: &[(&str, &str, &str)] = &[
     ("tip_idle", "TickTray - متوقف", "TickTray - Idle"),
     ("tip_done", "TickTray - انتهى الوقت!", "TickTray - Time's up!"),
+    ("tip_paused", "متوقف مؤقتًا {time}", "Paused {time}"),
+    ("tip_paused_named", "{name} — متوقف مؤقتًا {time}", "{name} — Paused {time}"),
     ("start_default", "بدء العداد ({mm})", "Start timer ({mm})"),
     ("quick", "أوقات سريعة", "Quick times"),
     ("quick_item", "{mm}", "{mm}"),
@@ -57,10 +59,30 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("done", "انتهى الوقت!", "Time's up!"),
     ("stop_alarm", "إيقاف", "Stop"),
     ("bad_clock", "اكتب الوقت بنظام 24 ساعة، مثل 14:30.", "Type a 24-hour time, like 14:30."),
+    ("replaced_title", "تم استبدال المؤقت السابق", "Previous timer replaced"),
+    ("replaced_sub", "كان متبقيًا {time}", "{time} was left"),
+    ("replaced_sub_named", "«{name}» — كان متبقيًا {time}", "{name} — {time} left"),
+    ("undo", "تراجع", "Undo"),
+    ("s_hotkey_taken", "الاختصار Ctrl+Alt+T محجوز لدى تطبيق آخر", "Shortcut Ctrl+Alt+T is in use by another app"),
+    // hover card, completion pill elapsed, live preview, recent timers
+    ("hover_idle", "متوقف", "Idle"),
+    ("hover_idle_hint", "انقر لبدء العداد ({mm})", "Click to start ({mm})"),
+    ("hover_paused", "متوقف مؤقتًا", "Paused"),
+    ("hover_ends", "ينتهي {time}", "Ends {time}"),
+    ("hover_ends_tomorrow", "ينتهي غدًا {time}", "Ends tomorrow {time}"),
+    ("finished_now", "انتهى الآن", "Finished just now"),
+    ("finished_ago", "انتهى قبل {dur}", "Finished {dur} ago"),
+    ("preview_today", "ينتهي {time}، بعد {dur}", "Ends {time}, in {dur}"),
+    ("preview_tomorrow", "ينتهي غدًا {time}، بعد {dur}", "Ends tomorrow {time}, in {dur}"),
+    ("less_than_min", "أقل من دقيقة", "less than 1 min"),
+    ("recent_item", "{name} ({mm})", "{name} ({mm})"),
 ];
 
 /// True while the UI language is Arabic.
 static ARABIC: AtomicBool = AtomicBool::new(true);
+
+#[cfg(test)]
+pub static LANG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Keeps Western digits in the tooltip pointing the right way.
 pub const LRM: char = '\u{200E}';
@@ -114,6 +136,53 @@ pub fn minutes_text(n: i64) -> String {
     }
 }
 
+/// Minutes in Arabic genitive case after prepositions ("قبل" / "بعد"), built on `minutes_text`.
+fn minutes_text_genitive(n: i64) -> String {
+    if is_rtl() && n == 2 {
+        return "دقيقتين".to_owned();
+    }
+    minutes_text(n)
+}
+
+fn hours_text_genitive(h: i64) -> String {
+    if !is_rtl() {
+        return format!("{h} h");
+    }
+    match h {
+        1 => "ساعة".to_owned(),
+        2 => "ساعتين".to_owned(),
+        3..=10 => format!("{h} ساعات"),
+        _ => format!("{h} ساعة"),
+    }
+}
+
+/// Human duration for "in ..." / "... ago" phrases using `minutes_text` Arabic plural rules and Western digits.
+pub fn duration_text(total_minutes: i64) -> String {
+    let m = total_minutes.max(1);
+    if m < 60 {
+        return minutes_text_genitive(m);
+    }
+    let h = m / 60;
+    let rem = m % 60;
+    if rem == 0 {
+        hours_text_genitive(h)
+    } else if is_rtl() {
+        format!("{} و{}", hours_text_genitive(h), minutes_text_genitive(rem))
+    } else {
+        format!("{} {}", hours_text_genitive(h), minutes_text(rem))
+    }
+}
+
+/// "Finished just now" or "Finished 3 min ago" (with Western digits 0-9 in both languages).
+pub fn finished_ago_text(elapsed_seconds: f64) -> String {
+    let mins = (elapsed_seconds.max(0.0) / 60.0).floor() as i64;
+    if mins <= 0 {
+        t("finished_now").to_owned()
+    } else {
+        tf("finished_ago", &[("dur", &duration_text(mins))])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,6 +201,7 @@ mod tests {
     // The language is process-wide, so every test that changes it lives here.
     #[test]
     fn language_texts_minutes_and_fallbacks() {
+        let _guard = LANG_LOCK.lock().unwrap();
         set_language("ar");
         assert_eq!(current(), "ar");
         assert!(is_rtl());
@@ -176,5 +246,25 @@ mod tests {
         assert_eq!(current(), "ar");
         assert!(is_rtl());
         assert_eq!(t("tip_idle"), "TickTray - متوقف");
+
+        // Duration and finished-ago helpers in Arabic and English (Western digits always).
+        set_language("ar");
+        assert_eq!(duration_text(1), "دقيقة");
+        assert_eq!(duration_text(2), "دقيقتين");
+        assert_eq!(duration_text(3), "3 دقائق");
+        assert_eq!(duration_text(25), "25 دقيقة");
+        assert_eq!(duration_text(60), "ساعة");
+        assert_eq!(duration_text(120), "ساعتين");
+        assert_eq!(duration_text(150), "ساعتين و30 دقيقة");
+        assert_eq!(finished_ago_text(10.0), "انتهى الآن");
+        assert_eq!(finished_ago_text(60.0), "انتهى قبل دقيقة");
+        assert_eq!(finished_ago_text(125.0), "انتهى قبل دقيقتين");
+        assert_eq!(finished_ago_text(185.0), "انتهى قبل 3 دقائق");
+
+        set_language("en");
+        assert_eq!(duration_text(25), "25 min");
+        assert_eq!(duration_text(150), "2 h 30 min");
+        assert_eq!(finished_ago_text(10.0), "Finished just now");
+        assert_eq!(finished_ago_text(185.0), "Finished 3 min ago");
     }
 }

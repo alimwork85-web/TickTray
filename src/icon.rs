@@ -60,10 +60,16 @@ fn with_factories<T>(f: impl FnOnce(&Factories) -> Result<T>) -> Result<T> {
 pub enum Face {
     /// Idle: the app icon (three-quarter ring and a check mark).
     Idle,
-    /// Time's up: empty ring and a check mark.
+    /// Time's up (settled): full bright ring and a check mark.
     Done,
-    /// Running/paused: the share of time left (0..1) and a short label such as minutes left.
+    /// Time's up (pulsing for a limited window): pulse intensity 1..=8 (0 == settled Done).
+    DonePulse(u8),
+    /// Running (> 1 minute): the share of time left (0..1) and minutes/hours label.
     Left(f32, String),
+    /// Last minute (<= 59s): amber tile, crisp ring border + `:ss` seconds label (not color alone).
+    LastMinute(f32, String),
+    /// Paused: calm muted tile, remaining arc, and a pause glyph (not color alone).
+    Paused(f32),
 }
 
 /// Renders `face` at `px` x `px` pixels. The caller owns the HICON (DestroyIcon).
@@ -132,11 +138,25 @@ unsafe fn draw(f: &Factories, dc: HDC, face: &Face, px: i32) -> Result<()> {
         rt.BeginDraw();
         rt.Clear(Some(&rgba(0, 0, 0, 0)));
 
-        // Background: rounded square, indigo to violet.
-        let stops = [
-            D2D1_GRADIENT_STOP { position: 0.0, color: rgba(99, 102, 241, 255) },
-            D2D1_GRADIENT_STOP { position: 1.0, color: rgba(139, 61, 214, 255) },
-        ];
+        // Background: rounded square, styled by state (always paired with distinct shapes, never color alone).
+        let pulse = match face {
+            Face::DonePulse(p) => (*p).min(8) as f32 / 8.0,
+            _ => 0.0,
+        };
+        let stops = match face {
+            Face::Paused(_) => [
+                D2D1_GRADIENT_STOP { position: 0.0, color: rgba(100, 107, 138, 255) },
+                D2D1_GRADIENT_STOP { position: 1.0, color: rgba(78, 84, 114, 255) },
+            ],
+            Face::LastMinute(_, _) => [
+                D2D1_GRADIENT_STOP { position: 0.0, color: rgba(240, 134, 12, 255) },
+                D2D1_GRADIENT_STOP { position: 1.0, color: rgba(196, 81, 8, 255) },
+            ],
+            _ => [
+                D2D1_GRADIENT_STOP { position: 0.0, color: rgba(99, 102, 241, 255) },
+                D2D1_GRADIENT_STOP { position: 1.0, color: rgba(139, 61, 214, 255) },
+            ],
+        };
         let stops = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
         let grad = rt.CreateLinearGradientBrush(
             &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: pt!(0.0, 0.0), endPoint: pt!(0.0, SIZE) },
@@ -146,12 +166,20 @@ unsafe fn draw(f: &Factories, dc: HDC, face: &Face, px: i32) -> Result<()> {
         let square = D2D_RECT_F { left: 2.5, top: 2.5, right: SIZE - 2.5, bottom: SIZE - 2.5 };
         rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: square, radiusX: 14.0, radiusY: 14.0 }, &grad);
 
-        let (fraction, label) = match face {
-            Face::Idle => (0.75, None),
-            Face::Done => (0.0, None),
-            Face::Left(fr, l) => (fr.clamp(0.0, 1.0), Some(l.as_str())),
+        let (fraction, label, paused, is_done, is_last_min) = match face {
+            Face::Idle => (0.75, None, false, false, false),
+            Face::Done | Face::DonePulse(_) => (1.0, None, false, true, false),
+            Face::Left(fr, l) => (fr.clamp(0.0, 1.0), Some(l.as_str()), false, false, false),
+            Face::LastMinute(fr, l) => (fr.clamp(0.0, 1.0), Some(l.as_str()), false, false, true),
+            Face::Paused(fr) => (fr.clamp(0.0, 1.0), None, true, false, false),
         };
-        let (r, sw) = if label.is_some() { (SIZE * 0.41, SIZE * 0.06) } else { (SIZE * 0.322, SIZE * 0.084) };
+        let (r, sw) = if label.is_some() {
+            (SIZE * 0.415, SIZE * 0.056)
+        } else if is_done {
+            (SIZE * (0.31 + 0.055 * pulse), SIZE * 0.06)
+        } else {
+            (SIZE * 0.34, SIZE * 0.08)
+        };
         let c = SIZE / 2.0;
         let round = f.d2d.CreateStrokeStyle(
             &D2D1_STROKE_STYLE_PROPERTIES {
@@ -162,12 +190,47 @@ unsafe fn draw(f: &Factories, dc: HDC, face: &Face, px: i32) -> Result<()> {
             },
             None,
         )?;
-        let faint = rt.CreateSolidColorBrush(&rgba(255, 255, 255, 70), None)?;
+        let faint = rt.CreateSolidColorBrush(&rgba(255, 255, 255, if is_last_min { 90 } else { 70 }), None)?;
         let white = rt.CreateSolidColorBrush(&rgba(255, 255, 255, 255), None)?;
 
-        // Track ring, then the arc of time left, clockwise from 12 o'clock.
+        if is_done {
+            // Solid white badge with purple check cutout: unmistakable from Idle even in grayscale at 16px.
+            // During the 12s completion pulse, a calm breathing outer ring expands softly around it.
+            if pulse > 0.01 {
+                let halo = rt.CreateSolidColorBrush(&rgba(255, 255, 255, (175.0 * pulse) as u8), None)?;
+                let halo_ring = D2D1_ELLIPSE { point: pt!(c, c), radiusX: SIZE * (0.33 + 0.08 * pulse), radiusY: SIZE * (0.33 + 0.08 * pulse) };
+                rt.DrawEllipse(&halo_ring, &halo, SIZE * (0.045 + 0.025 * pulse), None);
+            }
+            let disc_r = SIZE * (0.31 + 0.025 * pulse);
+            rt.FillEllipse(&D2D1_ELLIPSE { point: pt!(c, c), radiusX: disc_r, radiusY: disc_r }, &white);
+            let k = (SIZE / 1024.0) * (1.0 + 0.08 * pulse);
+            let path = f.d2d.CreatePathGeometry()?;
+            let sink = path.Open()?;
+            sink.BeginFigure(pt!(c - 145.0 * k, c + 12.0 * k), D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddLine(pt!(c - 32.0 * k, c + 125.0 * k));
+            sink.AddLine(pt!(c + 162.0 * k, c - 108.0 * k));
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            sink.Close()?;
+            let ink = rt.CreateSolidColorBrush(&rgba(99, 82, 224, 255), None)?;
+            rt.DrawGeometry(&path, &ink, SIZE * 0.09, &round);
+            return rt.EndDraw(None, None);
+        }
+
+        // Track ring (dashed in LastMinute for non-color distinction), then the arc of time left.
         let ring = D2D1_ELLIPSE { point: pt!(c, c), radiusX: r, radiusY: r };
-        rt.DrawEllipse(&ring, &faint, sw, None);
+        if is_last_min {
+            let dashed = f.d2d.CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES {
+                    dashStyle: D2D1_DASH_STYLE_CUSTOM,
+                    dashCap: D2D1_CAP_STYLE_ROUND,
+                    ..Default::default()
+                },
+                Some(&[1.2, 2.2]),
+            )?;
+            rt.DrawEllipse(&ring, &faint, sw, &dashed);
+        } else {
+            rt.DrawEllipse(&ring, &faint, sw, None);
+        }
         if fraction >= 0.9999 {
             rt.DrawEllipse(&ring, &white, sw, None);
         } else if fraction > 0.0 {
@@ -206,7 +269,7 @@ unsafe fn draw(f: &Factories, dc: HDC, face: &Face, px: i32) -> Result<()> {
             };
             let mut m = DWRITE_TEXT_METRICS::default();
             layout_at(100.0)?.GetMetrics(&mut m)?;
-            let size = (inner * 0.94 / m.width * 100.0).min(inner * 0.6 / CAP).floor();
+            let size = (inner * 0.96 / m.width * 100.0).min(inner * 0.62 / CAP).floor();
             let layout = layout_at(size)?;
             layout.GetMetrics(&mut m)?;
             let mut line = [DWRITE_LINE_METRICS::default()];
@@ -215,6 +278,15 @@ unsafe fn draw(f: &Factories, dc: HDC, face: &Face, px: i32) -> Result<()> {
             let baseline = c + size * CAP / 2.0;
             let origin = pt!((SIZE - m.width) / 2.0, baseline - line[0].baseline);
             rt.DrawTextLayout(origin, &layout, &white, D2D1_DRAW_TEXT_OPTIONS_NONE);
+        } else if paused {
+            // Two bold rounded vertical pause bars centered inside the ring, legible at 16px.
+            let bar_w = 5.5;
+            let bar_h = 20.0;
+            let gap = 5.0;
+            let left_bar = D2D_RECT_F { left: c - gap / 2.0 - bar_w, top: c - bar_h / 2.0, right: c - gap / 2.0, bottom: c + bar_h / 2.0 };
+            let right_bar = D2D_RECT_F { left: c + gap / 2.0, top: c - bar_h / 2.0, right: c + gap / 2.0 + bar_w, bottom: c + bar_h / 2.0 };
+            rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: left_bar, radiusX: 2.2, radiusY: 2.2 }, &white);
+            rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: right_bar, radiusX: 2.2, radiusY: 2.2 }, &white);
         } else {
             // Check mark, from the 1024-unit app icon.
             let k = SIZE / 1024.0;
@@ -237,6 +309,12 @@ pub fn label(seconds: f64) -> String {
     if minutes <= 99 { minutes.to_string() } else { format!("{}h", (minutes as f64 / 60.0).ceil() as i64) }
 }
 
+/// Seconds label for the last minute (1..=59), prefixed with `:` so it is clearly seconds (not minutes).
+pub fn last_minute_label(seconds: f64) -> String {
+    let s = (seconds.max(0.0).ceil() as i64).clamp(1, 59);
+    format!(":{s:02}")
+}
+
 /// mm:ss, or h:mm:ss from one hour up (format_time in v0.3.4).
 pub fn format_time(seconds: f64) -> String {
     let s = seconds.max(0.0).ceil() as i64;
@@ -254,6 +332,9 @@ mod tests {
         assert_eq!(label(59.0), "1");
         assert_eq!(label(99.0 * 60.0), "99");
         assert_eq!(label(100.0 * 60.0), "2h");
+        assert_eq!(last_minute_label(59.0), ":59");
+        assert_eq!(last_minute_label(9.1), ":10");
+        assert_eq!(last_minute_label(0.2), ":01");
         assert_eq!(format_time(65.2), "01:06");
         assert_eq!(format_time(3600.0), "01:00:00");
         assert_eq!(format_time(-3.0), "00:00");
@@ -261,7 +342,15 @@ mod tests {
 
     #[test]
     fn renders_every_face_without_leaking() {
-        for face in [Face::Idle, Face::Done, Face::Left(0.3, "25".into()), Face::Left(1.0, "2h".into())] {
+        for face in [
+            Face::Idle,
+            Face::Done,
+            Face::DonePulse(6),
+            Face::Left(0.3, "25".into()),
+            Face::Left(1.0, "2h".into()),
+            Face::LastMinute(0.45, ":27".into()),
+            Face::Paused(0.55),
+        ] {
             for px in [16, 20, 24, 32, 64] {
                 let icon = render(&face, px).expect("render");
                 unsafe { DestroyIcon(icon) }.expect("destroy");
@@ -277,9 +366,18 @@ mod tests {
         use windows::Win32::{Graphics::Gdi::*, UI::WindowsAndMessaging::*};
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target").join("test-tmp");
         std::fs::create_dir_all(&dir).unwrap();
-        let faces = [("idle", Face::Idle), ("done", Face::Done), ("25", Face::Left(0.62, "25".into())), ("2h", Face::Left(0.15, "2h".into()))];
+        let faces = [
+            ("idle", Face::Idle),
+            ("done", Face::Done),
+            ("done-pulse", Face::DonePulse(8)),
+            ("25", Face::Left(0.62, "25".into())),
+            ("2h", Face::Left(0.15, "2h".into())),
+            ("lastmin-42", Face::LastMinute(0.7, ":42".into())),
+            ("lastmin-08", Face::LastMinute(0.13, ":08".into())),
+            ("paused", Face::Paused(0.55)),
+        ];
         for (name, face) in faces {
-            for px in [16, 24, 32, 64] {
+            for px in [16, 20, 24, 32, 64] {
                 let icon = render(&face, px).unwrap();
                 let mut info = ICONINFO::default();
                 let mut bits = vec![0u8; (px * px * 4) as usize];

@@ -31,6 +31,7 @@ jobs:
         shell: pwsh
         run: |
           rustup update stable --no-self-update
+          cargo test --locked
           cargo build --release --locked
           # The file's version must match the tag, or Cargo.toml was not bumped.
           $v = $env:TAG.TrimStart('v')

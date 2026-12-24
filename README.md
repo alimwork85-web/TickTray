@@ -6,7 +6,7 @@
 
 **A tiny countdown timer that lives in your Windows system tray: one click to start, and it alerts you when time is up.**
 
-![version](https://img.shields.io/badge/version-0.4.1-6366f1) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-8b3dd6) ![license](https://img.shields.io/badge/license-MIT-22c55e) ![rust](https://img.shields.io/badge/Rust-2024-f74c00)
+![version](https://img.shields.io/badge/version-0.5.0-6366f1) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-8b3dd6) ![license](https://img.shields.io/badge/license-MIT-22c55e) ![rust](https://img.shields.io/badge/Rust-2024-f74c00)
 
 **English** · [العربية](#العربية)
 
@@ -46,6 +46,16 @@ Sometimes all you need is a quick timer: coffee on the stove, a break between wo
 - 🧾 **Log and clear errors**: the log lives in `%APPDATA%\TickTray\TickTray.log`, with a clear message if TickTray cannot start or hits an unexpected error.
 - 🪟 **Short screens**: cards scroll (mouse wheel, touchpad, scroll bar, arrow keys, Page Up/Down, Home/End) while Save/Start stay visible; Tab reaches every field, toggle, the language switch and button: Space toggles, the arrows move the language switch, Enter and Esc work in the cards.
 - ⏳ **Accurate**: time is computed from a fixed deadline, so it does not drift over long durations.
+
+## What's new in 0.5.0
+
+- **Talking tray icon**: calm slate icon with a `||` glyph when paused, amber seconds countdown (`:ss` with a dashed ring) during the last minute, and a 12-second gentle completion pulse that settles into a crisp check badge — never relying on color alone.
+- **Hover card**: hovering the tray icon shows a non-focus-stealing card with a large smoothly depleting ring, remaining time, timer name, and end time (`Ends 14:30`), keeping tooltip text for screen readers and falling back automatically if needed.
+- **Clearer completion pill**: enters with a completing ring and drawn checkmark animation, then shows and updates how long ago the timer finished (`Finished 3 min ago`).
+- **Live preview while typing**: the New Timer card previews `Ends 14:30, in 25 min` (explicitly noting `tomorrow` when a clock time has passed), with proper Arabic plural forms and Western digits (0-9).
+- **Motion inside cards**: the tab selection pill glides smoothly between tabs, and invalid fields shake briefly with a red outline.
+- **Recent timers in the menu**: your last 3 distinct timers (name and duration) start with one click and persist locally in `config.json` (names are never written to the log).
+- **Reliability fixes**: first click / `Ctrl+Alt+T` when finished dismisses the alert only (next click starts a timer) and Cancel works in Finished state; snooze, `+5 min`, and restarts keep the timer name; replacing an active timer shows a brief Undo banner; corrupt `config.json` files are moved aside without clobbering earlier backups and locked files are never overwritten; autostart updates stale EXE paths without enabling itself; dragged cards stay put during animations; DPI-aware tray icon sizing (`GetSystemMetricsForDpi`) refreshes on display/DPI change; a taken `Ctrl+Alt+T` hotkey is noted quietly in Settings; CI runs `cargo test --locked` before building.
 
 ## What's new in 0.4.1
 
@@ -95,7 +105,8 @@ The Python v0.3.4 source stays available under the tag [`v0.3.4`](../../tree/v0.
 | `src/card.rs` | Floating card engine: Direct2D window, theme, layout, fields, scrolling |
 | `src/new_timer.rs` | New Timer card: Duration and Until tabs, optional name, Start |
 | `src/settings.rs` | Settings card with the v0.3.4 layout |
-| `src/pill.rs` | Completion pill above the taskbar, with Snooze and Stop |
+| `src/pill.rs` | Completion pill and Undo banner above the taskbar |
+| `src/hover.rs` | Non-focus-stealing hover card with smooth progress ring and end time |
 | `src/menu.rs` | Owner-drawn tray menu, light/dark and right-to-left in Arabic |
 | `src/tray.rs` | Notification-area icon: add, update, re-add after Explorer, remove |
 | `src/icon.rs` | Live tray icon drawn with Direct2D and DirectWrite |
@@ -143,6 +154,16 @@ Released under the [MIT License](LICENSE): free to use, modify and share.
 - 🧾 **سجل ورسائل واضحة**: السجل في `%APPDATA%\TickTray\TickTray.log`، مع رسالة واضحة إذا تعذّر تشغيل TickTray أو حدث خطأ غير متوقع.
 - 🪟 **الشاشات القصيرة**: تُمرَّر البطاقات (عجلة الفأرة، لوحة اللمس، شريط التمرير، الأسهم، Page Up/Down، Home/End) مع بقاء «حفظ» و«ابدأ» ظاهرين دائماً، ويصل Tab إلى كل حقل ومفتاح ومبدّل اللغة وزر: المسافة تبدّل المفتاح، والأسهم تحرّك مبدّل اللغة، وEnter وEsc يعملان في البطاقات.
 - ⏳ **دقيق**: يحسب الوقت من موعد انتهاء ثابت، فلا يتراكم عليه انحراف مع طول المدة.
+
+## الجديد في 0.5.0
+
+- **أيقونة تتكلم**: مظهر هادئ مع علامة الإيقاف `||` عند التوقف المؤقت، وعدّ الثواني في آخر دقيقة بلون كهرماني (`:ss` مع حلقة متقطعة)، ونبض هادئ لمدة 12 ثانية عند الانتهاء ثم ثبات على شارة صح واضحة — دون الاعتماد على اللون وحده.
+- **بطاقة عند التمرير**: عند تمرير المؤشر فوق الأيقونة تظهر بطاقة لا تسرق التركيز بحلقة كبيرة تتناقص بسلاسة مع المتبقي والاسم و«ينتهي 14:30»، مع إبقاء نص التلميح لقارئات الشاشة والتراجع التلقائي عند الحاجة.
+- **لوحة انتهاء أوضح**: تدخل بحركة مع حلقة تكتمل وعلامة صح تُرسم، ثم تعرض «انتهى قبل 3 دقائق» وتحدّثه تلقائيًا.
+- **معاينة حية أثناء الكتابة**: تعرض بطاقة «مؤقّت جديد» سطرًا حيًا مثل «ينتهي 14:30، بعد 25 دقيقة» مع ذكر «غدًا» بوضوح حين تكون الساعة قد مضت، وبصيغ الجمع العربية وأرقام غربية (0-9).
+- **حركة داخل البطاقات**: ينزلق لون الاختيار بسلاسة بين التبويبين، ويهتز الحقل اهتزازة قصيرة عند الخطأ.
+- **أوقاتك في القائمة**: آخر 3 مؤقتات مختلفة باسمها ومدتها تبدأ بنقرة واحدة وتُحفظ محليًا في `config.json` دون تسجيل الأسماء في السجل.
+- **إصلاحات وثبات**: النقرة الأولى أو `Ctrl+Alt+T` عند الانتهاء تُسكت التنبيه فقط وخيار «إلغاء العداد» يعمل عند الانتهاء؛ التأجيل و`+5 دقائق` وإعادة التشغيل تحافظ على الاسم؛ استبدال مؤقت عامل يعرض لوحة «تراجع» قصيرة؛ ملف `config.json` التالف يُنقل جانبًا باسم غير ماحق ولا يُكتب فوق الملف المقفل؛ مسار التشغيل مع Windows يُصحّح تلقائيًا إن كان مفعّلًا؛ البطاقة لا تقفز بعد سحبها؛ أيقونة الصينية تتكيّف مع تغيّر DPI؛ تنبيه هادئ في الإعدادات عند حجز `Ctrl+Alt+T`؛ وتشغيل `cargo test --locked` قبل البناء في النشر.
 
 ## الجديد في 0.4.1
 
@@ -192,7 +213,8 @@ cargo build --release
 | `src/card.rs` | محرك البطاقات العائمة: نافذة Direct2D والسمة والتخطيط والحقول والتمرير |
 | `src/new_timer.rs` | بطاقة «مؤقّت جديد»: تبويبا «مدة» و«حتى الساعة»، والاسم الاختياري، و«ابدأ» |
 | `src/settings.rs` | بطاقة الإعدادات بتخطيط v0.3.4 |
-| `src/pill.rs` | بطاقة الانتهاء فوق شريط المهام، وفيها «تأجيل» و«إيقاف» |
+| `src/pill.rs` | بطاقة الانتهاء ولوحة التراجع فوق شريط المهام |
+| `src/hover.rs` | بطاقة التمرير بحلقة التقدّم السلسة وموعد الانتهاء دون سرقة التركيز |
 | `src/menu.rs` | قائمة منطقة الإشعارات المرسومة، بالوضعين الفاتح والداكن ومن اليمين إلى اليسار |
 | `src/tray.rs` | أيقونة منطقة الإشعارات: الإضافة والتحديث وإعادة الإضافة بعد Explorer والحذف |
 | `src/icon.rs` | رسم الأيقونة الحيّة بـ Direct2D وDirectWrite |

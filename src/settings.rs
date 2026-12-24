@@ -58,11 +58,15 @@ fn apply(chosen: Config) {
         c.completion_sound = chosen.completion_sound;
         c.start_with_windows = chosen.start_with_windows;
         c.language = chosen.language.clone();
+        // Clamp and deduplicate in-memory recent timers against the new maximum_minutes.
+        c.recent_timers = config::validate(&c.to_json()).recent_timers;
         crate::i18n::set_language(&c.language);
         let mut failed = false;
         if let Err(e) = config::save(c) {
             crate::log::error(&format!("failed to save settings: {e}"));
             failed = true;
+        } else {
+            app.config_save_blocked = false;
         }
         if config::get_autostart() != chosen.start_with_windows
             && let Err(e) = config::set_autostart(chosen.start_with_windows)
@@ -98,7 +102,9 @@ pub fn open(cfg: &Config) {
         return;
     }
     let cfg = cfg.clone();
-    let bottom = ROWS_TOP + 6.0 * ROW;
+    let hotkey_taken = crate::hotkey_taken();
+    let extra = if hotkey_taken { 28.0 } else { 0.0 };
+    let bottom = ROWS_TOP + 6.0 * ROW + extra;
     let spec = card::Spec { title: t("win_title"), width: W, height: bottom + 98.0, scroll_top: ROWS_TOP, scroll_bottom: bottom + 2.0, toast: false };
     let build = |ui: &mut Ui| {
         ui.text(r(PAD, 22.0, W - 2.0 * PAD, 30.0), t("s_title"), 21.0, true, false);
@@ -119,6 +125,9 @@ pub fn open(cfg: &Config) {
         ui.toggle(AUTO, r(W - PAD - 46.0, at(4, 26.0), 46.0, 26.0), cfg.start_with_windows);
         let lang = usize::from(cfg.language == "en");
         ui.segment(LANGUAGE, r(W - PAD - 138.0, at(5, 34.0), 138.0, 34.0), &["العربية", "English"], lang, true);
+        if hotkey_taken {
+            ui.text(r(PAD, ROWS_TOP + 6.0 * ROW + 6.0, W - 2.0 * PAD, 18.0), t("s_hotkey_taken"), 11.5, false, true);
+        }
         let y = bottom + 14.0;
         let wide = (W - 2.0 * PAD - 10.0) * 2.0 / 3.0;
         ui.button(SAVE, r(PAD, y, wide, 38.0), t("save"), true);

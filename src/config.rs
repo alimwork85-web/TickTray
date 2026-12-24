@@ -1,6 +1,6 @@
 // Settings in %APPDATA%\TickTray\config.json, same keys and rules as config.py (v0.3.4).
 use serde_json::{Map, Value, json};
-use std::{fs, io, path::PathBuf};
+use std::{fs, io, path::{Path, PathBuf}};
 use windows::{
     Win32::{Globalization::GetUserDefaultUILanguage, System::Registry::*},
     core::{HSTRING, w},
@@ -9,7 +9,14 @@ use windows::{
 pub const APP_NAME: &str = "TickTray";
 pub const HARD_MAX_MINUTES: i64 = 10080;
 pub const NAME_MAX_CHARS: usize = 40;
+pub const RECENT_MAX: usize = 3;
 const RUN_KEY: windows::core::PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentTimer {
+    pub minutes: i64,
+    pub name: String,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
@@ -24,6 +31,7 @@ pub struct Config {
     pub timer_paused_remaining: Option<f64>,
     pub timer_total: Option<i64>,
     pub timer_name: String,
+    pub recent_timers: Vec<RecentTimer>,
 }
 
 pub fn app_dir() -> PathBuf {
@@ -77,6 +85,29 @@ pub fn validate(raw: &Value) -> Config {
         Some(l @ ("ar" | "en")) => l.to_string(),
         _ => system_language(),
     };
+    let mut recent_timers = Vec::new();
+    if let Some(arr) = m.get("recentTimers").and_then(Value::as_array) {
+        for entry in arr {
+            if recent_timers.len() >= RECENT_MAX {
+                break;
+            }
+            let Some(obj) = entry.as_object() else { continue };
+            let Some(raw_min) = as_positive(obj.get("minutes")) else { continue };
+            let minutes = (raw_min as i64).clamp(1, maximum_minutes);
+            let name: String = obj
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(NAME_MAX_CHARS)
+                .collect();
+            let item = RecentTimer { minutes, name };
+            if !recent_timers.contains(&item) {
+                recent_timers.push(item);
+            }
+        }
+    }
     Config {
         default_minutes: minutes("defaultMinutes", 20),
         default_snooze_minutes: minutes("defaultSnoozeMinutes", 5),
@@ -95,11 +126,27 @@ pub fn validate(raw: &Value) -> Config {
             .chars()
             .take(NAME_MAX_CHARS)
             .collect(),
+        recent_timers,
     }
 }
 
 impl Config {
+    /// Records a started timer in the MRU list (up to 3 distinct `(minutes, name)` entries).
+    pub fn record_recent(&mut self, seconds: f64, name: &str) {
+        let minutes = ((seconds / 60.0).round() as i64).clamp(1, self.maximum_minutes);
+        let name: String = name.trim().chars().take(NAME_MAX_CHARS).collect();
+        let entry = RecentTimer { minutes, name };
+        self.recent_timers.retain(|r| r != &entry);
+        self.recent_timers.insert(0, entry);
+        self.recent_timers.truncate(RECENT_MAX);
+    }
+
     pub fn to_json(&self) -> Value {
+        let recent: Vec<Value> = self
+            .recent_timers
+            .iter()
+            .map(|r| json!({ "minutes": r.minutes, "name": r.name }))
+            .collect();
         json!({
             "defaultMinutes": self.default_minutes,
             "defaultSnoozeMinutes": self.default_snooze_minutes,
@@ -112,28 +159,79 @@ impl Config {
             "timerPausedRemaining": self.timer_paused_remaining,
             "timerTotal": self.timer_total,
             "timerName": self.timer_name,
+            "recentTimers": recent,
         })
     }
 }
 
-/// Unreadable or broken config.json falls back to defaults, like load_config().
-pub fn load() -> Config {
-    load_from(&config_file())
+/// Result of loading config.json: `save_blocked` is true when reading failed due to an I/O error
+/// (e.g. locked file) or a corrupt file could not be moved aside, so startup must not overwrite it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadResult {
+    pub config: Config,
+    pub save_blocked: bool,
 }
 
+/// Moves a corrupt config file to a sibling name that never clobbers an earlier backup.
+fn move_corrupt_aside(path: &Path) -> io::Result<PathBuf> {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut n = 1u32;
+    loop {
+        let name = if n == 1 {
+            "config.corrupt.json".to_string()
+        } else {
+            format!("config.corrupt.{n}.json")
+        };
+        let candidate = dir.join(name);
+        if !candidate.exists() {
+            fs::rename(path, &candidate)?;
+            return Ok(candidate);
+        }
+        n = n.saturating_add(1);
+    }
+}
+
+/// Unreadable or broken config.json falls back to defaults, like load_config().
+#[allow(dead_code)]
+pub fn load() -> Config {
+    load_checked().config
+}
+
+pub fn load_checked() -> LoadResult {
+    load_from_checked(&config_file())
+}
+
+#[allow(dead_code)]
 pub fn load_from(path: &PathBuf) -> Config {
+    load_from_checked(path).config
+}
+
+pub fn load_from_checked(path: &PathBuf) -> LoadResult {
     match fs::read_to_string(path) {
         Ok(text) => match serde_json::from_str::<Value>(text.trim_start_matches('\u{FEFF}')) {
-            Ok(v) => validate(&v),
+            Ok(v) => LoadResult { config: validate(&v), save_blocked: false },
             Err(e) => {
-                crate::log::error(&format!("config.json unreadable, using defaults: {e}"));
-                validate(&Value::Null)
+                match move_corrupt_aside(path) {
+                    Ok(backup) => {
+                        crate::log::error(&format!(
+                            "config.json corrupt ({e}); moved to {} and using defaults",
+                            backup.file_name().and_then(|n| n.to_str()).unwrap_or("config.corrupt.json")
+                        ));
+                        LoadResult { config: validate(&Value::Null), save_blocked: false }
+                    }
+                    Err(me) => {
+                        crate::log::error(&format!(
+                            "config.json corrupt ({e}) and could not be backed up ({me}); using defaults without overwriting"
+                        ));
+                        LoadResult { config: validate(&Value::Null), save_blocked: true }
+                    }
+                }
             }
         },
-        Err(e) if e.kind() == io::ErrorKind::NotFound => validate(&Value::Null),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => LoadResult { config: validate(&Value::Null), save_blocked: false },
         Err(e) => {
-            crate::log::error(&format!("config.json unreadable, using defaults: {e}"));
-            validate(&Value::Null)
+            crate::log::error(&format!("config.json unreadable ({e}); using defaults without overwriting"));
+            LoadResult { config: validate(&Value::Null), save_blocked: true }
         }
     }
 }
@@ -157,11 +255,42 @@ pub fn save_to(cfg: &Config, path: &PathBuf) -> io::Result<()> {
 
 // ---- start with Windows (HKCU\...\Run) ----------------------------------------------------------------
 
+fn autostart_command_for(exe: &Path) -> String {
+    format!("\"{}\"", exe.display())
+}
+
 fn autostart_command() -> io::Result<String> {
-    Ok(format!("\"{}\"", std::env::current_exe()?.display()))
+    Ok(autostart_command_for(&std::env::current_exe()?))
+}
+
+fn autostart_value_matches(stored: &str, expected: &str) -> bool {
+    stored.trim().to_lowercase() == expected.trim().to_lowercase()
+}
+
+fn read_autostart_value() -> Option<String> {
+    if cfg!(debug_assertions) {
+        return None;
+    }
+    let name = HSTRING::from(APP_NAME);
+    unsafe {
+        let mut bytes = 0u32;
+        if RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, &name, RRF_RT_REG_SZ, None, None, Some(&mut bytes)).is_err() || bytes < 2 {
+            return None;
+        }
+        let mut buf = vec![0u16; (bytes as usize + 1) / 2];
+        if RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, &name, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut bytes)).is_err() {
+            return None;
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..len]))
+    }
 }
 
 pub fn set_autostart(enabled: bool) -> io::Result<()> {
+    if cfg!(debug_assertions) {
+        crate::log::info(&format!("debug build: skipping HKCU Run write (enabled={enabled})"));
+        return Ok(());
+    }
     let name = HSTRING::from(APP_NAME);
     let result = unsafe {
         if enabled {
@@ -188,8 +317,24 @@ pub fn set_autostart(enabled: bool) -> io::Result<()> {
 }
 
 pub fn get_autostart() -> bool {
-    let name = HSTRING::from(APP_NAME);
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, &name, RRF_RT_REG_SZ, None, None, None) }.is_ok()
+    read_autostart_value().is_some()
+}
+
+/// Checks autostart on startup: if already enabled with a stale path, updates it to the current EXE.
+/// Never enables autostart for users who have not enabled it.
+pub fn sync_autostart() -> bool {
+    let Some(stored) = read_autostart_value() else {
+        return false;
+    };
+    if let Ok(expected) = autostart_command()
+        && !autostart_value_matches(&stored, &expected)
+    {
+        crate::log::info("updating autostart registry path to current executable");
+        if let Err(e) = set_autostart(true) {
+            crate::log::error(&format!("failed to update autostart path: {e}"));
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -307,10 +452,85 @@ mod tests {
     #[test]
     fn broken_file_gives_defaults() {
         let dir = test_dir().join(format!("ticktray-broken-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         let path = dir.join("config.json");
         fs::create_dir_all(&dir).unwrap();
         fs::write(&path, "{not json").unwrap();
-        assert_eq!(load_from(&path).default_minutes, 20);
+        let res = load_from_checked(&path);
+        assert_eq!(res.config.default_minutes, 20);
+        assert!(!res.save_blocked);
+        assert!(!path.exists(), "corrupt file should be moved aside");
+        assert_eq!(fs::read_to_string(dir.join("config.corrupt.json")).unwrap(), "{not json");
+
+        // A second corrupt file must not clobber the first backup.
+        fs::write(&path, "{also broken").unwrap();
+        let res2 = load_from_checked(&path);
+        assert!(!res2.save_blocked);
+        assert_eq!(fs::read_to_string(dir.join("config.corrupt.json")).unwrap(), "{not json");
+        assert_eq!(fs::read_to_string(dir.join("config.corrupt.2.json")).unwrap(), "{also broken");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn locked_or_unreadable_file_blocks_overwrite() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = test_dir().join(format!("ticktray-locked-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("config.json");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&path, r#"{"defaultMinutes": 42}"#).unwrap();
+        // Hold an exclusive lock (share_mode 0) so read_to_string fails with an I/O error.
+        let _lock = fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&path).unwrap();
+        let res = load_from_checked(&path);
+        assert_eq!(res.config.default_minutes, 20);
+        assert!(res.save_blocked, "read error must block automatic overwrite");
+        assert!(path.exists());
+        assert!(!dir.join("config.corrupt.json").exists());
+        drop(_lock);
+        assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"defaultMinutes": 42}"#);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn autostart_path_matching() {
+        let expected = autostart_command_for(Path::new(r"C:\Users\Ali\AppData\Local\Programs\TickTray\TickTray.exe"));
+        assert!(autostart_value_matches(&expected, &expected));
+        assert!(autostart_value_matches(
+            r#""c:\users\ali\appdata\local\programs\ticktray\ticktray.exe""#,
+            &expected,
+        ));
+        assert!(!autostart_value_matches(r#""C:\Old\TickTray.exe""#, &expected));
+        assert!(!autostart_value_matches(r#"C:\Users\Ali\AppData\Local\Programs\TickTray\TickTray.exe"#, &expected));
+    }
+
+    #[test]
+    fn recent_timers_validate_dedup_and_cap() {
+        let raw = json!({
+            "maximumMinutes": 60,
+            "recentTimers": [
+                {"minutes": 25, "name": "  الشاي  "},
+                {"minutes": 0, "name": "invalid zero"},
+                {"minutes": true, "name": "invalid bool"},
+                {"minutes": 25, "name": "الشاي"},
+                {"minutes": 999, "name": "clamped"},
+                {"minutes": 10, "name": ""},
+                {"minutes": 5, "name": "fourth dropped"}
+            ]
+        });
+        let mut c = validate(&raw);
+        assert_eq!(
+            c.recent_timers,
+            vec![
+                RecentTimer { minutes: 25, name: "الشاي".into() },
+                RecentTimer { minutes: 60, name: "clamped".into() },
+                RecentTimer { minutes: 10, name: String::new() },
+            ]
+        );
+        // Re-recording an existing item moves it to the top without duplicating.
+        c.record_recent(600.0, "");
+        assert_eq!(c.recent_timers[0], RecentTimer { minutes: 10, name: String::new() });
+        assert_eq!(c.recent_timers.len(), 3);
+        // Round-trips cleanly through JSON and validate.
+        assert_eq!(validate(&c.to_json()).recent_timers, c.recent_timers);
     }
 }
