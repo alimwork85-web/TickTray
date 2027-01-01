@@ -6,13 +6,10 @@
     </linearGradient>
   </defs>
   <rect width="1280" height="320" rx="28" fill="url(#bg)"/>
-  <!-- The app icon: a ring that runs down, a check, and the yellow start dot. -->
+  <!-- The app icon: a ring that runs down and a yellow hand pointing at the gap. -->
   <g transform="translate(190 160)">
-    <circle r="92" fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-width="24"/>
-    <path d="M 0 -92 A 92 92 0 1 1 -92 0" fill="none" stroke="#ffffff" stroke-width="24" stroke-linecap="round"/>
-    <circle cx="0" cy="-92" r="16" fill="#ffffff"/>
-    <circle cx="-92" cy="0" r="16" fill="#fbbf24"/>
-    <path d="M -38 2 L -10 30 L 42 -28" fill="none" stroke="#ffffff" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 0 -92 A 92 92 0 1 1 -92 0" fill="none" stroke="#ffffff" stroke-width="34" stroke-linecap="round"/>
+    <path d="M 0 0 L -62 -62" fill="none" stroke="#ffc531" stroke-width="34" stroke-linecap="round"/>
   </g>
   <g font-family="Segoe UI, system-ui, -apple-system, sans-serif" fill="#ffffff">
     <text x="350" y="138" font-size="84" font-weight="700">TickTray</text>

@@ -58,9 +58,9 @@ fn with_factories<T>(f: impl FnOnce(&Factories) -> Result<T>) -> Result<T> {
 /// What the icon shows.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Face {
-    /// Idle: the app icon (three-quarter ring and a check mark).
+    /// Idle: the app icon (three-quarter ring and a yellow hand pointing at the gap).
     Idle,
-    /// Time's up (settled): full bright ring and a check mark.
+    /// Time's up (settled): a large check mark, used by no other state.
     Done,
     /// Time's up (pulsing for a limited window): pulse intensity 1..=8 (0 == settled Done).
     DonePulse(u8),
@@ -143,28 +143,14 @@ unsafe fn draw(f: &Factories, dc: HDC, face: &Face, px: i32) -> Result<()> {
             Face::DonePulse(p) => (*p).min(8) as f32 / 8.0,
             _ => 0.0,
         };
-        let stops = match face {
-            Face::Paused(_) => [
-                D2D1_GRADIENT_STOP { position: 0.0, color: rgba(100, 107, 138, 255) },
-                D2D1_GRADIENT_STOP { position: 1.0, color: rgba(78, 84, 114, 255) },
-            ],
-            Face::LastMinute(_, _) => [
-                D2D1_GRADIENT_STOP { position: 0.0, color: rgba(240, 134, 12, 255) },
-                D2D1_GRADIENT_STOP { position: 1.0, color: rgba(196, 81, 8, 255) },
-            ],
-            _ => [
-                D2D1_GRADIENT_STOP { position: 0.0, color: rgba(99, 102, 241, 255) },
-                D2D1_GRADIENT_STOP { position: 1.0, color: rgba(139, 61, 214, 255) },
-            ],
+        let fill = match face {
+            Face::Paused(_) => rgba(100, 107, 138, 255),
+            Face::LastMinute(_, _) => rgba(196, 81, 10, 255),
+            _ => rgba(91, 69, 214, 255),
         };
-        let stops = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
-        let grad = rt.CreateLinearGradientBrush(
-            &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: pt!(0.0, 0.0), endPoint: pt!(0.0, SIZE) },
-            None,
-            &stops,
-        )?;
-        let square = D2D_RECT_F { left: 2.5, top: 2.5, right: SIZE - 2.5, bottom: SIZE - 2.5 };
-        rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: square, radiusX: 14.0, radiusY: 14.0 }, &grad);
+        let fill = rt.CreateSolidColorBrush(&fill, None)?;
+        let square = D2D_RECT_F { left: 2.0, top: 2.0, right: SIZE - 2.0, bottom: SIZE - 2.0 };
+        rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: square, radiusX: 14.0, radiusY: 14.0 }, &fill);
 
         let (fraction, label, paused, is_done, is_last_min) = match face {
             Face::Idle => (0.75, None, false, false, false),
@@ -173,13 +159,7 @@ unsafe fn draw(f: &Factories, dc: HDC, face: &Face, px: i32) -> Result<()> {
             Face::LastMinute(fr, l) => (fr.clamp(0.0, 1.0), Some(l.as_str()), false, false, true),
             Face::Paused(fr) => (fr.clamp(0.0, 1.0), None, true, false, false),
         };
-        let (r, sw) = if label.is_some() {
-            (SIZE * 0.415, SIZE * 0.056)
-        } else if is_done {
-            (SIZE * (0.31 + 0.055 * pulse), SIZE * 0.06)
-        } else {
-            (SIZE * 0.34, SIZE * 0.08)
-        };
+        let (r, sw) = if matches!(face, Face::Idle) { (20.0, 7.5) } else { (25.5, 4.5) };
         let c = SIZE / 2.0;
         let round = f.d2d.CreateStrokeStyle(
             &D2D1_STROKE_STYLE_PROPERTIES {
@@ -192,27 +172,25 @@ unsafe fn draw(f: &Factories, dc: HDC, face: &Face, px: i32) -> Result<()> {
         )?;
         let faint = rt.CreateSolidColorBrush(&rgba(255, 255, 255, if is_last_min { 90 } else { 70 }), None)?;
         let white = rt.CreateSolidColorBrush(&rgba(255, 255, 255, 255), None)?;
+        let yellow = rt.CreateSolidColorBrush(&rgba(255, 197, 49, 255), None)?;
 
         if is_done {
-            // Solid white badge with purple check cutout: unmistakable from Idle even in grayscale at 16px.
-            // During the 12s completion pulse, a calm breathing outer ring expands softly around it.
+            // The check appears in no other state, so it reads as "done" even in grayscale at 16px.
+            // During the 12s completion pulse, a calm breathing ring expands softly around it.
             if pulse > 0.01 {
                 let halo = rt.CreateSolidColorBrush(&rgba(255, 255, 255, (175.0 * pulse) as u8), None)?;
                 let halo_ring = D2D1_ELLIPSE { point: pt!(c, c), radiusX: SIZE * (0.33 + 0.08 * pulse), radiusY: SIZE * (0.33 + 0.08 * pulse) };
                 rt.DrawEllipse(&halo_ring, &halo, SIZE * (0.045 + 0.025 * pulse), None);
             }
-            let disc_r = SIZE * (0.31 + 0.025 * pulse);
-            rt.FillEllipse(&D2D1_ELLIPSE { point: pt!(c, c), radiusX: disc_r, radiusY: disc_r }, &white);
-            let k = (SIZE / 1024.0) * (1.0 + 0.08 * pulse);
+            let k = 1.15 - 0.2 * pulse; // smaller while the ring is around it
             let path = f.d2d.CreatePathGeometry()?;
             let sink = path.Open()?;
-            sink.BeginFigure(pt!(c - 145.0 * k, c + 12.0 * k), D2D1_FIGURE_BEGIN_HOLLOW);
-            sink.AddLine(pt!(c - 32.0 * k, c + 125.0 * k));
-            sink.AddLine(pt!(c + 162.0 * k, c - 108.0 * k));
+            sink.BeginFigure(pt!(c - 15.0 * k, c + k), D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddLine(pt!(c - 4.0 * k, c + 12.0 * k));
+            sink.AddLine(pt!(c + 15.0 * k, c - 11.0 * k));
             sink.EndFigure(D2D1_FIGURE_END_OPEN);
             sink.Close()?;
-            let ink = rt.CreateSolidColorBrush(&rgba(99, 82, 224, 255), None)?;
-            rt.DrawGeometry(&path, &ink, SIZE * 0.09, &round);
+            rt.DrawGeometry(&path, &white, 8.0 * k, &round);
             return rt.EndDraw(None, None);
         }
 
@@ -228,7 +206,7 @@ unsafe fn draw(f: &Factories, dc: HDC, face: &Face, px: i32) -> Result<()> {
                 Some(&[1.2, 2.2]),
             )?;
             rt.DrawEllipse(&ring, &faint, sw, &dashed);
-        } else {
+        } else if !matches!(face, Face::Idle) {
             rt.DrawEllipse(&ring, &faint, sw, None);
         }
         if fraction >= 0.9999 {
@@ -248,6 +226,12 @@ unsafe fn draw(f: &Factories, dc: HDC, face: &Face, px: i32) -> Result<()> {
             sink.EndFigure(D2D1_FIGURE_END_OPEN);
             sink.Close()?;
             rt.DrawGeometry(&path, &white, sw, &round);
+        }
+        // Dot where the time left ends. Not in the last minute: it would touch the colon of the label.
+        if fraction > 0.0 && !is_last_min && !matches!(face, Face::Idle) {
+            let angle = fraction * std::f32::consts::TAU;
+            let dot = D2D1_ELLIPSE { point: pt!(c + r * angle.sin(), c - r * angle.cos()), radiusX: 4.5, radiusY: 4.5 };
+            rt.FillEllipse(&dot, &yellow);
         }
 
         if let Some(text) = label {
@@ -269,7 +253,7 @@ unsafe fn draw(f: &Factories, dc: HDC, face: &Face, px: i32) -> Result<()> {
             };
             let mut m = DWRITE_TEXT_METRICS::default();
             layout_at(100.0)?.GetMetrics(&mut m)?;
-            let size = (inner * 0.96 / m.width * 100.0).min(inner * 0.62 / CAP).floor();
+            let size = (inner * 0.88 / m.width * 100.0).min(inner * 0.62 / CAP).floor();
             let layout = layout_at(size)?;
             layout.GetMetrics(&mut m)?;
             let mut line = [DWRITE_LINE_METRICS::default()];
@@ -288,16 +272,8 @@ unsafe fn draw(f: &Factories, dc: HDC, face: &Face, px: i32) -> Result<()> {
             rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: left_bar, radiusX: 2.2, radiusY: 2.2 }, &white);
             rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: right_bar, radiusX: 2.2, radiusY: 2.2 }, &white);
         } else {
-            // Check mark, from the 1024-unit app icon.
-            let k = SIZE / 1024.0;
-            let path = f.d2d.CreatePathGeometry()?;
-            let sink = path.Open()?;
-            sink.BeginFigure(pt!(c - 135.0 * k, c + 8.0 * k), D2D1_FIGURE_BEGIN_HOLLOW);
-            sink.AddLine(pt!(c - 28.0 * k, c + 118.0 * k));
-            sink.AddLine(pt!(c + 150.0 * k, c - 105.0 * k));
-            sink.EndFigure(D2D1_FIGURE_END_OPEN);
-            sink.Close()?;
-            rt.DrawGeometry(&path, &white, SIZE * 0.076, &round);
+            // Idle: the hand, pointing at the gap in the ring.
+            rt.DrawLine(pt!(c, c), pt!(c - 13.5, c - 13.5), &yellow, sw, &round);
         }
         rt.EndDraw(None, None)
     }
@@ -377,7 +353,7 @@ mod tests {
             ("paused", Face::Paused(0.55)),
         ];
         for (name, face) in faces {
-            for px in [16, 20, 24, 32, 64] {
+            for px in [16, 20, 24, 32, 48, 64, 128, 256] {
                 let icon = render(&face, px).unwrap();
                 let mut info = ICONINFO::default();
                 let mut bits = vec![0u8; (px * px * 4) as usize];
