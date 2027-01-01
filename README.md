@@ -6,7 +6,7 @@
 
 **A tiny countdown timer that lives in your Windows system tray: one click to start, and it alerts you when time is up.**
 
-![version](https://img.shields.io/badge/version-0.6.2-6366f1) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-8b3dd6) ![license](https://img.shields.io/badge/license-MIT-22c55e) ![rust](https://img.shields.io/badge/Rust-2024-f74c00)
+![version](https://img.shields.io/badge/version-0.6.3-6366f1) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-8b3dd6) ![license](https://img.shields.io/badge/license-MIT-22c55e) ![rust](https://img.shields.io/badge/Rust-2024-f74c00)
 
 **English** · [العربية](#العربية)
 
@@ -46,6 +46,10 @@ Sometimes all you need is a quick timer: coffee on the stove, a break between wo
 - 🧾 **Log and clear errors**: the log lives in `%APPDATA%\TickTray\TickTray.log`, with a clear message if TickTray cannot start or hits an unexpected error.
 - 🪟 **Short screens**: cards scroll (mouse wheel, touchpad, scroll bar, arrow keys, Page Up/Down, Home/End) while Save/Start stay visible; Tab reaches every field, toggle, the language switch and button: Space toggles, the arrows move the language switch, Enter and Esc work in the cards.
 - ⏳ **Accurate**: time is computed from a fixed deadline, so it does not drift over long durations.
+
+## What's new in 0.6.3
+
+- **Hourglass icon & unified dark tray style**: replaced the app and idle tray icon with a Slate + Indigo + Gold hourglass (`TickTray.ico` at 16–256px, `assets/TickTray-256.png`, and `assets/banner.svg`), and unified the running/finished tray states with the dark UI palette (`#23252F` with subtle `#6366F1` border and `#FFC531` highlights).
 
 ## What's new in 0.6.2
 
@@ -167,6 +171,10 @@ Released under the [MIT License](LICENSE): free to use, modify and share.
 - 🧾 **سجل ورسائل واضحة**: السجل في `%APPDATA%\TickTray\TickTray.log`، مع رسالة واضحة إذا تعذّر تشغيل TickTray أو حدث خطأ غير متوقع.
 - 🪟 **الشاشات القصيرة**: تُمرَّر البطاقات (عجلة الفأرة، لوحة اللمس، شريط التمرير، الأسهم، Page Up/Down، Home/End) مع بقاء «حفظ» و«ابدأ» ظاهرين دائماً، ويصل Tab إلى كل حقل ومفتاح ومبدّل اللغة وزر: المسافة تبدّل المفتاح، والأسهم تحرّك مبدّل اللغة، وEnter وEsc يعملان في البطاقات.
 - ⏳ **دقيق**: يحسب الوقت من موعد انتهاء ثابت، فلا يتراكم عليه انحراف مع طول المدة.
+
+## الجديد في 0.6.3
+
+- **أيقونة الساعة الرملية والمظهر الداكن الموحّد**: اعتماد أيقونة الساعة الرملية (Slate + Indigo + ذهبي) للتطبيق وحالة السكون في شريط النظام مع توحيد حالات العدّ والانتهاء على الخلفية الداكنة `#23252F` بإطار نيلي `#6366F1` ولمسات ذهبية `#FFC531`.
 
 ## الجديد في 0.6.2
 
