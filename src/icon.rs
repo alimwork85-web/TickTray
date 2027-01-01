@@ -55,6 +55,12 @@ fn with_factories<T>(f: impl FnOnce(&Factories) -> Result<T>) -> Result<T> {
     })
 }
 
+/// Frees Direct2D and DirectWrite. Call before `main` returns: left to thread-local cleanup, which runs
+/// while the process unloads, releasing them crashes with 0xC000000D.
+pub fn release_factories() {
+    FACTORIES.replace(None);
+}
+
 /// What the icon shows.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Face {

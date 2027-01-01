@@ -598,6 +598,7 @@ fn main() {
     }
     let _ = unsafe { UnregisterHotKey(Some(hwnd), HOTKEY_ID) };
     APP.with(|a| a.borrow_mut().take()); // removes the tray icon
+    icon::release_factories();
 }
 
 #[cfg(test)]
