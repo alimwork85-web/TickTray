@@ -5,47 +5,15 @@
       <stop offset="0.55" stop-color="#25283d"/>
       <stop offset="1" stop-color="#3a3370"/>
     </linearGradient>
-    <radialGradient id="icon-bg" cx="50%" cy="42%" r="68%">
-      <stop offset="0%" stop-color="#313552"/>
-      <stop offset="60%" stop-color="#23252f"/>
-      <stop offset="100%" stop-color="#161822"/>
-    </radialGradient>
-    <linearGradient id="icon-frame" x1="0.1" y1="0" x2="0.9" y2="1">
-      <stop offset="0%" stop-color="#eef0ff"/>
-      <stop offset="45%" stop-color="#c4c9f7"/>
-      <stop offset="100%" stop-color="#7a80d6"/>
-    </linearGradient>
-    <linearGradient id="icon-sand" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#ffe494"/>
-      <stop offset="60%" stop-color="#ffc531"/>
-      <stop offset="100%" stop-color="#d97706"/>
-    </linearGradient>
-    <clipPath id="icon-clip">
-      <rect x="8" y="8" width="240" height="240" rx="54"/>
-    </clipPath>
   </defs>
   <rect width="1280" height="320" rx="28" fill="url(#bg)"/>
   <rect x="1" y="1" width="1278" height="318" rx="27" fill="none" stroke="#818cf8" stroke-opacity="0.22" stroke-width="2"/>
-  <!-- The app icon: Slate + Indigo + Gold hourglass -->
-  <g transform="translate(74 44) scale(0.90625)">
-    <g clip-path="url(#icon-clip)">
-      <rect x="8" y="8" width="240" height="240" fill="url(#icon-bg)"/>
-      <rect x="20" y="20" width="216" height="216" rx="44" fill="none" stroke="url(#icon-frame)" stroke-width="1.8" opacity="0.34"/>
-      <g transform="translate(128 128)">
-        <ellipse cx="0" cy="78" rx="56" ry="8" fill="#000" opacity="0.45"/>
-        <rect x="-48.75" y="-68.75" width="5.5" height="137.5" rx="2.75" fill="url(#icon-frame)"/>
-        <rect x="43.25" y="-68.75" width="5.5" height="137.5" rx="2.75" fill="url(#icon-frame)"/>
-        <path d="M -38 -62 L 38 -62 C 38 -26 10 -12 7 0 C 10 12 38 26 38 62 L -38 62 C -38 26 -10 12 -7 0 C -10 -12 -38 -26 -38 -62 Z" fill="#c7cbff" fill-opacity="0.10" stroke="url(#icon-frame)" stroke-width="3.5" stroke-linejoin="round"/>
-        <path d="M -27 -34 L 27 -34 C 22 -18 8 -10 3 -2 L -3 -2 C -8 -10 -22 -18 -27 -34 Z" fill="url(#icon-sand)"/>
-        <line x1="0" y1="-2" x2="0" y2="42" stroke="#ffe89e" stroke-width="3.2" stroke-linecap="round"/>
-        <path d="M -32 58 C -26 36 -10 26 0 24 C 10 26 26 36 32 58 Z" fill="url(#icon-sand)"/>
-        <rect x="-56" y="-74" width="112" height="12" rx="6" fill="url(#icon-frame)"/>
-        <rect x="-48" y="-62" width="96" height="4" rx="2" fill="#585da8"/>
-        <rect x="-56" y="62" width="112" height="12" rx="6" fill="url(#icon-frame)"/>
-        <rect x="-48" y="58" width="96" height="4" rx="2" fill="#585da8"/>
-      </g>
-      <rect x="8.8" y="8.8" width="238.4" height="238.4" rx="53" fill="none" stroke="#818cf8" stroke-opacity="0.34" stroke-width="1.8"/>
-    </g>
+  <!-- The app icon: a clock resting in a tray -->
+  <g transform="translate(74 44) scale(3.625)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="2" y="2" width="60" height="60" rx="14" fill="#1f5fd6"/>
+    <path d="M11 33V43A9 9 0 0 0 20 52H44A9 9 0 0 0 53 43V33" stroke="#fff" stroke-width="7"/>
+    <circle cx="32" cy="26" r="15.5" fill="#fff"/>
+    <path d="M32 17.5V26H38" stroke="#1f5fd6" stroke-width="5"/>
   </g>
   <g font-family="Segoe UI, system-ui, -apple-system, sans-serif" fill="#eceef6">
     <text x="350" y="138" font-size="84" font-weight="700">TickTray</text>

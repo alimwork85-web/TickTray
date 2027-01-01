@@ -6,7 +6,7 @@
 
 **A tiny countdown timer that lives in your Windows system tray: one click to start, and it alerts you when time is up.**
 
-![version](https://img.shields.io/badge/version-0.6.3-6366f1) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-8b3dd6) ![license](https://img.shields.io/badge/license-MIT-22c55e) ![rust](https://img.shields.io/badge/Rust-2024-f74c00)
+![version](https://img.shields.io/badge/version-0.6.4-6366f1) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-8b3dd6) ![license](https://img.shields.io/badge/license-MIT-22c55e) ![rust](https://img.shields.io/badge/Rust-2024-f74c00)
 
 **English** · [العربية](#العربية)
 
@@ -28,7 +28,7 @@ Sometimes all you need is a quick timer: coffee on the stove, a break between wo
 ## Features
 
 - 🖱️ **One click**: left-click the tray icon to start the timer; click again to pause or resume.
-- 🔵 **Live icon**: the icon shows the minutes left (or hours, e.g. `2h`, past 99 minutes) inside a ring that shrinks as time runs out, so you see it without hovering.
+- 🔵 **Live icon**: the icon shows the minutes left (or hours, e.g. `2h`, past 99 minutes) above a tray that empties as time runs out, so you see it without hovering.
 - 🔢 **Digits only**: hover to see the countdown, e.g. `19:36`, always in Western digits (0-9).
 - ⚡ **Quick times**: 5 / 10 / 25 / 45 minutes from the Quick times submenu, or a custom time that the app remembers.
 - 🕒 **Until a clock time**: Duration and Until are tabs in one card; type a time such as `14:30` in Duration and the timer runs until then. A time already past today means tomorrow.
@@ -46,6 +46,10 @@ Sometimes all you need is a quick timer: coffee on the stove, a break between wo
 - 🧾 **Log and clear errors**: the log lives in `%APPDATA%\TickTray\TickTray.log`, with a clear message if TickTray cannot start or hits an unexpected error.
 - 🪟 **Short screens**: cards scroll (mouse wheel, touchpad, scroll bar, arrow keys, Page Up/Down, Home/End) while Save/Start stay visible; Tab reaches every field, toggle, the language switch and button: Space toggles, the arrows move the language switch, Enter and Esc work in the cards.
 - ⏳ **Accurate**: time is computed from a fixed deadline, so it does not drift over long durations.
+
+## What's new in 0.6.4
+
+- **New icon**: a clock resting in a tray, on a blue tile. While the timer runs, the minutes left sit above the tray, and the tray empties as time runs out. The tile turns orange in the last minute and grey when paused, and a check mark appears when time is up.
 
 ## What's new in 0.6.3
 
@@ -153,7 +157,7 @@ Released under the [MIT License](LICENSE): free to use, modify and share.
 ## المميزات
 
 - 🖱️ **نقرة واحدة**: نقرة يسار على أيقونة منطقة الإشعارات تبدأ العداد، ونقرة أخرى توقفه مؤقتاً أو تستأنفه.
-- 🔵 **أيقونة حيّة**: تعرض الأيقونة الدقائق المتبقية (أو الساعات مثل `2h` بعد 99 دقيقة) داخل حلقة تتناقص مع الوقت، فتراها دون المرور بالفأرة.
+- 🔵 **أيقونة حيّة**: تعرض الأيقونة الدقائق المتبقية (أو الساعات مثل `2h` بعد 99 دقيقة) فوق صينية تفرغ كلما نقص الوقت، فتراها دون المرور بالفأرة.
 - 🔢 **أرقام فقط**: عند مرور الفأرة يظهر العدّ التنازلي مثل `19:36`، وبأرقام غربية (0-9) دائماً.
 - ⚡ **أوقات سريعة**: 5 / 10 / 25 / 45 دقيقة من قائمة «أوقات سريعة»، أو وقت مخصص يتذكّره البرنامج.
 - 🕒 **حتى الساعة**: «مدة» و«حتى الساعة» تبويبان في بطاقة واحدة؛ اكتب وقتاً مثل `14:30` في «مدة» فيعمل المؤقت حتى ذلك الوقت، وإن كان قد مضى اليوم فسيحسبه للغد.
@@ -171,6 +175,10 @@ Released under the [MIT License](LICENSE): free to use, modify and share.
 - 🧾 **سجل ورسائل واضحة**: السجل في `%APPDATA%\TickTray\TickTray.log`، مع رسالة واضحة إذا تعذّر تشغيل TickTray أو حدث خطأ غير متوقع.
 - 🪟 **الشاشات القصيرة**: تُمرَّر البطاقات (عجلة الفأرة، لوحة اللمس، شريط التمرير، الأسهم، Page Up/Down، Home/End) مع بقاء «حفظ» و«ابدأ» ظاهرين دائماً، ويصل Tab إلى كل حقل ومفتاح ومبدّل اللغة وزر: المسافة تبدّل المفتاح، والأسهم تحرّك مبدّل اللغة، وEnter وEsc يعملان في البطاقات.
 - ⏳ **دقيق**: يحسب الوقت من موعد انتهاء ثابت، فلا يتراكم عليه انحراف مع طول المدة.
+
+## الجديد في 0.6.4
+
+- **أيقونة جديدة**: ساعة في صينية على خلفية زرقاء. في أثناء العدّ تظهر الدقائق المتبقية فوق الصينية، وتفرغ الصينية كلما مضى الوقت. تصير الخلفية برتقالية في الدقيقة الأخيرة ورمادية عند الإيقاف المؤقت، وتظهر علامة الصح إذا انتهى الوقت.
 
 ## الجديد في 0.6.3
 

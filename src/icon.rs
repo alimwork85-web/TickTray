@@ -64,17 +64,17 @@ pub fn release_factories() {
 /// What the icon shows.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Face {
-    /// Idle: the app icon (dark slate + indigo + gold hourglass).
+    /// Idle: the app icon (a clock resting in a tray).
     Idle,
     /// Time's up (settled): a large check mark, used by no other state.
     Done,
     /// Time's up (pulsing for a limited window): pulse intensity 1..=8 (0 == settled Done).
     DonePulse(u8),
-    /// Running (> 1 minute): the share of time left (0..1) and minutes/hours label.
+    /// Running (> 1 minute): the share of time left (0..1), shown by the tray, and minutes/hours label.
     Left(f32, String),
-    /// Last minute (<= 59s): amber tile, crisp ring border + `:ss` seconds label (not color alone).
+    /// Last minute (<= 59s): amber tile + `:ss` seconds label (not color alone).
     LastMinute(f32, String),
-    /// Paused: calm muted tile, remaining arc, and a pause glyph (not color alone).
+    /// Paused: calm muted tile, time left in the tray, and a pause glyph (not color alone).
     Paused(f32),
 }
 
@@ -145,159 +145,55 @@ unsafe fn draw(f: &Factories, dc: HDC, face: &Face, px: i32) -> Result<()> {
         rt.Clear(Some(&rgba(0, 0, 0, 0)));
 
         // Background: rounded square, styled by state (always paired with distinct shapes, never color alone).
-        let pulse = match face {
-            Face::DonePulse(p) => (*p).min(8) as f32 / 8.0,
-            _ => 0.0,
+        let fill = match face {
+            Face::Paused(_) => rgba(100, 107, 138, 255),
+            Face::LastMinute(_, _) => rgba(196, 81, 10, 255),
+            _ => rgba(31, 95, 214, 255),
         };
+        let fill = rt.CreateSolidColorBrush(&fill, None)?;
         let square = D2D_RECT_F { left: 2.0, top: 2.0, right: SIZE - 2.0, bottom: SIZE - 2.0 };
-        let tile = D2D1_ROUNDED_RECT { rect: square, radiusX: 14.0, radiusY: 14.0 };
-        if matches!(face, Face::Idle) {
-            let stops = [
-                D2D1_GRADIENT_STOP { position: 0.0, color: rgba(49, 53, 82, 255) },
-                D2D1_GRADIENT_STOP { position: 0.65, color: rgba(35, 37, 47, 255) },
-                D2D1_GRADIENT_STOP { position: 1.0, color: rgba(23, 25, 35, 255) },
-            ];
-            let stop_coll = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
-            let grad_props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
-                center: pt!(SIZE * 0.5, SIZE * 0.4),
-                gradientOriginOffset: pt!(0.0, 0.0),
-                radiusX: SIZE * 0.7,
-                radiusY: SIZE * 0.7,
-            };
-            let bg = rt.CreateRadialGradientBrush(&grad_props, None, &stop_coll)?;
-            rt.FillRoundedRectangle(&tile, &bg);
-        } else {
-            let fill = match face {
-                Face::Paused(_) => rgba(58, 63, 84, 255),
-                Face::LastMinute(_, _) => rgba(196, 81, 10, 255),
-                _ => rgba(35, 37, 47, 255),
-            };
-            let fill = rt.CreateSolidColorBrush(&fill, None)?;
-            rt.FillRoundedRectangle(&tile, &fill);
-        }
-
-        // Subtle indigo border on dark tiles so they stay crisp on dark Windows taskbars.
-        if !matches!(face, Face::LastMinute(_, _)) {
-            let (border_color, border_width) = match face {
-                Face::Paused(_) => (rgba(129, 140, 248, 90), 1.8),
-                _ => (rgba(99, 102, 241, 148), 2.2),
-            };
-            let border = rt.CreateSolidColorBrush(&border_color, None)?;
-            let inset = border_width * 0.5;
-            let border_rect = D2D1_ROUNDED_RECT {
-                rect: D2D_RECT_F {
-                    left: square.left + inset,
-                    top: square.top + inset,
-                    right: square.right - inset,
-                    bottom: square.bottom - inset,
-                },
-                radiusX: 14.0 - inset * 0.5,
-                radiusY: 14.0 - inset * 0.5,
-            };
-            rt.DrawRoundedRectangle(&border_rect, &border, border_width, None);
-        }
+        rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: square, radiusX: 14.0, radiusY: 14.0 }, &fill);
 
         let c = SIZE / 2.0;
-        let round = f.d2d.CreateStrokeStyle(
-            &D2D1_STROKE_STYLE_PROPERTIES {
-                startCap: D2D1_CAP_STYLE_ROUND,
-                endCap: D2D1_CAP_STYLE_ROUND,
-                lineJoin: D2D1_LINE_JOIN_ROUND,
-                ..Default::default()
-            },
-            None,
-        )?;
-        let white = rt.CreateSolidColorBrush(&rgba(255, 255, 255, 255), None)?;
-        let yellow = rt.CreateSolidColorBrush(&rgba(255, 197, 49, 255), None)?;
-
-        if matches!(face, Face::Idle) {
-            draw_idle_hourglass(f, &rt, c, &round, &yellow)?;
-            return rt.EndDraw(None, None);
-        }
-
-        let (fraction, label, paused, is_done, is_last_min) = match face {
-            Face::Idle => unreachable!(),
-            Face::Done | Face::DonePulse(_) => (1.0, None, false, true, false),
-            Face::Left(fr, l) => (fr.clamp(0.0, 1.0), Some(l.as_str()), false, false, false),
-            Face::LastMinute(fr, l) => (fr.clamp(0.0, 1.0), Some(l.as_str()), false, false, true),
-            Face::Paused(fr) => (fr.clamp(0.0, 1.0), None, true, false, false),
+        let round_caps = D2D1_STROKE_STYLE_PROPERTIES {
+            startCap: D2D1_CAP_STYLE_ROUND,
+            endCap: D2D1_CAP_STYLE_ROUND,
+            dashCap: D2D1_CAP_STYLE_ROUND,
+            lineJoin: D2D1_LINE_JOIN_ROUND,
+            ..Default::default()
         };
-        let (r, sw) = (24.5, 4.5);
-        let faint = rt.CreateSolidColorBrush(&rgba(255, 255, 255, if is_last_min { 90 } else { 58 }), None)?;
-        let arc_brush = rt.CreateSolidColorBrush(
-            &if is_last_min {
-                rgba(255, 255, 255, 255)
-            } else if paused {
-                rgba(214, 218, 240, 255)
-            } else {
-                rgba(229, 232, 255, 255)
-            },
-            None,
-        )?;
+        let round = f.d2d.CreateStrokeStyle(&round_caps, None)?;
+        let white = rt.CreateSolidColorBrush(&rgba(255, 255, 255, 255), None)?;
 
-        if is_done {
-            // The check appears in no other state, so it reads as "done" even in grayscale at 16px.
-            // During the 12s completion pulse, a calm breathing ring expands softly around it.
-            if pulse > 0.01 {
-                let halo = rt.CreateSolidColorBrush(&rgba(129, 140, 248, (175.0 * pulse) as u8), None)?;
-                let halo_ring = D2D1_ELLIPSE { point: pt!(c, c), radiusX: SIZE * (0.33 + 0.08 * pulse), radiusY: SIZE * (0.33 + 0.08 * pulse) };
-                rt.DrawEllipse(&halo_ring, &halo, SIZE * (0.045 + 0.025 * pulse), None);
+        let (fraction, label) = match face {
+            Face::Idle => {
+                rt.DrawGeometry(&tray(f, 11.0, 33.0, 52.0)?, &white, 7.0, &round);
+                rt.FillEllipse(&D2D1_ELLIPSE { point: pt!(c, 26.0), radiusX: 15.5, radiusY: 15.5 }, &white);
+                let hands = polyline(f, &[(c, 17.5), (c, 26.0), (38.0, 26.0)])?;
+                rt.DrawGeometry(&hands, &fill, 5.0, &round);
+                return rt.EndDraw(None, None);
             }
-            let k = 1.15 - 0.2 * pulse; // smaller while the ring is around it
-            let path = f.d2d.CreatePathGeometry()?;
-            let sink = path.Open()?;
-            sink.BeginFigure(pt!(c - 15.0 * k, c + k), D2D1_FIGURE_BEGIN_HOLLOW);
-            sink.AddLine(pt!(c - 4.0 * k, c + 12.0 * k));
-            sink.AddLine(pt!(c + 15.0 * k, c - 11.0 * k));
-            sink.EndFigure(D2D1_FIGURE_END_OPEN);
-            sink.Close()?;
-            rt.DrawGeometry(&path, &yellow, 8.0 * k, &round);
-            return rt.EndDraw(None, None);
-        }
+            Face::Done | Face::DonePulse(_) => (1.0, None),
+            Face::Left(fr, l) | Face::LastMinute(fr, l) => (fr.clamp(0.0, 1.0), Some(l.as_str())),
+            Face::Paused(fr) => (fr.clamp(0.0, 1.0), None),
+        };
 
-        // Track ring (dashed in LastMinute for non-color distinction), then the arc of time left.
-        let ring = D2D1_ELLIPSE { point: pt!(c, c), radiusX: r, radiusY: r };
-        if is_last_min {
-            let dashed = f.d2d.CreateStrokeStyle(
-                &D2D1_STROKE_STYLE_PROPERTIES {
-                    dashStyle: D2D1_DASH_STYLE_CUSTOM,
-                    dashCap: D2D1_CAP_STYLE_ROUND,
-                    ..Default::default()
-                },
-                Some(&[1.2, 2.2]),
-            )?;
-            rt.DrawEllipse(&ring, &faint, sw, &dashed);
-        } else {
-            rt.DrawEllipse(&ring, &faint, sw, None);
-        }
+        // The tray is the progress bar: a faint track, then the share of time left from its left arm.
+        let sw = 6.0;
+        let path = tray(f, 10.5, 40.0, 52.5)?;
+        let faint = rt.CreateSolidColorBrush(&rgba(255, 255, 255, 82), None)?;
+        rt.DrawGeometry(&path, &faint, sw, &round);
         if fraction >= 0.9999 {
-            rt.DrawEllipse(&ring, &arc_brush, sw, None);
+            rt.DrawGeometry(&path, &white, sw, &round);
         } else if fraction > 0.0 {
-            let angle = fraction * std::f32::consts::TAU;
-            let path = f.d2d.CreatePathGeometry()?;
-            let sink = path.Open()?;
-            sink.BeginFigure(pt!(c, c - r), D2D1_FIGURE_BEGIN_HOLLOW);
-            sink.AddArc(&D2D1_ARC_SEGMENT {
-                point: pt!(c + r * angle.sin(), c - r * angle.cos()),
-                size: D2D_SIZE_F { width: r, height: r },
-                rotationAngle: 0.0,
-                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
-                arcSize: if fraction > 0.5 { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
-            });
-            sink.EndFigure(D2D1_FIGURE_END_OPEN);
-            sink.Close()?;
-            rt.DrawGeometry(&path, &arc_brush, sw, &round);
-        }
-        // Dot where the time left ends. Not in the last minute: it would touch the colon of the label.
-        if fraction > 0.0 && !is_last_min {
-            let angle = fraction * std::f32::consts::TAU;
-            let dot = D2D1_ELLIPSE { point: pt!(c + r * angle.sin(), c - r * angle.cos()), radiusX: 4.2, radiusY: 4.2 };
-            rt.FillEllipse(&dot, &yellow);
+            // One dash as long as the time left; dash lengths are in stroke widths.
+            let length = path.ComputeLength(None, 0.1)? / sw;
+            let dash = D2D1_STROKE_STYLE_PROPERTIES { dashStyle: D2D1_DASH_STYLE_CUSTOM, ..round_caps };
+            let dash = f.d2d.CreateStrokeStyle(&dash, Some(&[length * fraction, length * 2.0]))?;
+            rt.DrawGeometry(&path, &white, sw, &dash);
         }
 
         if let Some(text) = label {
-            // The largest bold size whose digits fit inside the ring.
-            let inner = 2.0 * (r - sw / 2.0);
             let wide: Vec<u16> = text.encode_utf16().collect();
             let layout_at = |size: f32| -> Result<IDWriteTextLayout> {
                 let fmt = f.write.CreateTextFormat(
@@ -314,129 +210,73 @@ unsafe fn draw(f: &Factories, dc: HDC, face: &Face, px: i32) -> Result<()> {
             };
             let mut m = DWRITE_TEXT_METRICS::default();
             layout_at(100.0)?.GetMetrics(&mut m)?;
-            let size = (inner * 0.88 / m.width * 100.0).min(inner * 0.62 / CAP).floor();
+            // As large as the tile's width and the room above the tray allow.
+            let size = (46.0 / m.width * 100.0).min(36.0).floor();
             let layout = layout_at(size)?;
             layout.GetMetrics(&mut m)?;
             let mut line = [DWRITE_LINE_METRICS::default()];
             let mut count = 0;
             layout.GetLineMetrics(Some(&mut line), &mut count)?;
-            let baseline = c + size * CAP / 2.0;
+            let baseline = 23.0 + size * CAP / 2.0;
             let origin = pt!((SIZE - m.width) / 2.0, baseline - line[0].baseline);
             rt.DrawTextLayout(origin, &layout, &white, D2D1_DRAW_TEXT_OPTIONS_NONE);
-        } else if paused {
-            // Two bold rounded vertical pause bars centered inside the ring, legible at 16px.
-            let bar_w = 5.5;
-            let bar_h = 20.0;
-            let gap = 5.0;
-            let left_bar = D2D_RECT_F { left: c - gap / 2.0 - bar_w, top: c - bar_h / 2.0, right: c - gap / 2.0, bottom: c + bar_h / 2.0 };
-            let right_bar = D2D_RECT_F { left: c + gap / 2.0, top: c - bar_h / 2.0, right: c + gap / 2.0 + bar_w, bottom: c + bar_h / 2.0 };
-            rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: left_bar, radiusX: 2.2, radiusY: 2.2 }, &white);
-            rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: right_bar, radiusX: 2.2, radiusY: 2.2 }, &white);
+        } else if matches!(face, Face::Paused(_)) {
+            for left in [21.5, 35.0] {
+                let bar = D2D_RECT_F { left, top: 15.0, right: left + 7.5, bottom: 37.0 };
+                rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: bar, radiusX: 2.5, radiusY: 2.5 }, &white);
+            }
+        } else {
+            // The check appears in no other state, so it reads as "done" even in grayscale at 16px.
+            let check = polyline(f, &[(17.75, 26.95), (28.2, 37.4), (46.25, 15.55)])?;
+            rt.DrawGeometry(&check, &white, 7.6, &round);
+            // During the 12s completion pulse, a calm light border breathes around the tile.
+            if let Face::DonePulse(p) = face {
+                let pulse = (*p).min(8) as f32 / 8.0;
+                let glow = rt.CreateSolidColorBrush(&rgba(255, 255, 255, (200.0 * pulse) as u8), None)?;
+                let edge = D2D_RECT_F { left: 3.5, top: 3.5, right: SIZE - 3.5, bottom: SIZE - 3.5 };
+                rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: edge, radiusX: 12.5, radiusY: 12.5 }, &glow, 3.0, None);
+            }
         }
         rt.EndDraw(None, None)
     }
 }
 
-/// Simplified, bold hourglass drawn in the 64x64 design space so Idle stays crisp at 16px-32px.
-unsafe fn draw_idle_hourglass(
-    f: &Factories,
-    rt: &ID2D1DCRenderTarget,
-    c: f32,
-    round: &ID2D1StrokeStyle,
-    sand: &ID2D1SolidColorBrush,
-) -> Result<()> {
+/// The tray: a U with rounded corners, from the top of its left arm (`x`, `top`) to the top of the right one.
+fn tray(f: &Factories, x: f32, top: f32, bottom: f32) -> Result<ID2D1PathGeometry> {
+    const R: f32 = 9.0;
     unsafe {
-        let glass_fill = rt.CreateSolidColorBrush(&rgba(199, 203, 255, 36), None)?;
-        let glass_stroke = rt.CreateSolidColorBrush(&rgba(221, 225, 255, 255), None)?;
-        let cap_brush = rt.CreateSolidColorBrush(&rgba(229, 232, 255, 255), None)?;
-        let stream_brush = rt.CreateSolidColorBrush(&rgba(255, 228, 148, 255), None)?;
-
-        // Glass bulb silhouette
-        let bulb = f.d2d.CreatePathGeometry()?;
-        let sink = bulb.Open()?;
-        sink.BeginFigure(pt!(c - 13.0, c - 16.0), D2D1_FIGURE_BEGIN_FILLED);
-        sink.AddLine(pt!(c + 13.0, c - 16.0));
-        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-            point1: pt!(c + 13.0, c - 6.0),
-            point2: pt!(c + 3.5, c - 3.0),
-            point3: pt!(c + 2.2, c),
-        });
-        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-            point1: pt!(c + 3.5, c + 3.0),
-            point2: pt!(c + 13.0, c + 6.0),
-            point3: pt!(c + 13.0, c + 16.0),
-        });
-        sink.AddLine(pt!(c - 13.0, c + 16.0));
-        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-            point1: pt!(c - 13.0, c + 6.0),
-            point2: pt!(c - 3.5, c + 3.0),
-            point3: pt!(c - 2.2, c),
-        });
-        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-            point1: pt!(c - 3.5, c - 3.0),
-            point2: pt!(c - 13.0, c - 6.0),
-            point3: pt!(c - 13.0, c - 16.0),
-        });
-        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-        sink.Close()?;
-        rt.FillGeometry(&bulb, &glass_fill, None);
-        rt.DrawGeometry(&bulb, &glass_stroke, 2.8, round);
-
-        // Upper sand reservoir
-        let top_sand = f.d2d.CreatePathGeometry()?;
-        let sink = top_sand.Open()?;
-        sink.BeginFigure(pt!(c - 9.0, c - 9.0), D2D1_FIGURE_BEGIN_FILLED);
-        sink.AddLine(pt!(c + 9.0, c - 9.0));
-        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-            point1: pt!(c + 7.0, c - 4.0),
-            point2: pt!(c + 2.5, c - 2.0),
-            point3: pt!(c + 1.0, c),
-        });
-        sink.AddLine(pt!(c - 1.0, c));
-        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-            point1: pt!(c - 2.5, c - 2.0),
-            point2: pt!(c - 7.0, c - 4.0),
-            point3: pt!(c - 9.0, c - 9.0),
-        });
-        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-        sink.Close()?;
-        rt.FillGeometry(&top_sand, sand, None);
-
-        // Falling sand stream
-        rt.DrawLine(pt!(c, c), pt!(c, c + 11.0), &stream_brush, 2.2, round);
-
-        // Bottom sand mound
-        let bot_sand = f.d2d.CreatePathGeometry()?;
-        let sink = bot_sand.Open()?;
-        sink.BeginFigure(pt!(c - 10.5, c + 14.5), D2D1_FIGURE_BEGIN_FILLED);
-        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-            point1: pt!(c - 8.0, c + 8.0),
-            point2: pt!(c - 3.0, c + 5.5),
-            point3: pt!(c, c + 5.0),
-        });
-        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-            point1: pt!(c + 3.0, c + 5.5),
-            point2: pt!(c + 8.0, c + 8.0),
-            point3: pt!(c + 10.5, c + 14.5),
-        });
-        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-        sink.Close()?;
-        rt.FillGeometry(&bot_sand, sand, None);
-
-        // Top and bottom caps
-        let top_cap = D2D1_ROUNDED_RECT {
-            rect: D2D_RECT_F { left: c - 17.0, top: c - 20.0, right: c + 17.0, bottom: c - 15.0 },
-            radiusX: 2.5,
-            radiusY: 2.5,
+        let path = f.d2d.CreatePathGeometry()?;
+        let sink = path.Open()?;
+        let corner = |x: f32, y: f32| D2D1_ARC_SEGMENT {
+            point: pt!(x, y),
+            size: D2D_SIZE_F { width: R, height: R },
+            rotationAngle: 0.0,
+            sweepDirection: D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+            arcSize: D2D1_ARC_SIZE_SMALL,
         };
-        let bot_cap = D2D1_ROUNDED_RECT {
-            rect: D2D_RECT_F { left: c - 17.0, top: c + 15.0, right: c + 17.0, bottom: c + 20.0 },
-            radiusX: 2.5,
-            radiusY: 2.5,
-        };
-        rt.FillRoundedRectangle(&top_cap, &cap_brush);
-        rt.FillRoundedRectangle(&bot_cap, &cap_brush);
-        Ok(())
+        sink.BeginFigure(pt!(x, top), D2D1_FIGURE_BEGIN_HOLLOW);
+        sink.AddLine(pt!(x, bottom - R));
+        sink.AddArc(&corner(x + R, bottom));
+        sink.AddLine(pt!(SIZE - x - R, bottom));
+        sink.AddArc(&corner(SIZE - x, bottom - R));
+        sink.AddLine(pt!(SIZE - x, top));
+        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        sink.Close()?;
+        Ok(path)
+    }
+}
+
+fn polyline(f: &Factories, points: &[(f32, f32)]) -> Result<ID2D1PathGeometry> {
+    unsafe {
+        let path = f.d2d.CreatePathGeometry()?;
+        let sink = path.Open()?;
+        sink.BeginFigure(pt!(points[0].0, points[0].1), D2D1_FIGURE_BEGIN_HOLLOW);
+        for &(x, y) in &points[1..] {
+            sink.AddLine(pt!(x, y));
+        }
+        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        sink.Close()?;
+        Ok(path)
     }
 }
 
