@@ -1582,3 +1582,62 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     };
     handled.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wp, lp) })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn rect_contains_half_open_bounds() {
+        let box_r = r(10.0, 20.0, 100.0, 40.0);
+        assert!(box_r.contains(10.0, 20.0));
+        assert!(box_r.contains(50.0, 35.0));
+        assert!(!box_r.contains(9.9, 20.0));
+        assert!(!box_r.contains(110.0, 20.0));
+        assert!(!box_r.contains(10.0, 60.0));
+        let d = box_r.d2d();
+        assert_eq!((d.left, d.top, d.right, d.bottom), (10.0, 20.0, 110.0, 60.0));
+    }
+
+    #[test]
+    fn easing_and_shake_bounds() {
+        assert_eq!(out_cubic(-1.0), 0.0);
+        assert_eq!(out_cubic(0.0), 0.0);
+        assert!((out_cubic(0.5) - 0.875).abs() < 1e-5);
+        assert_eq!(out_cubic(1.0), 1.0);
+        assert_eq!(out_cubic(2.0), 1.0);
+
+        assert_eq!(shake_offset(None), 0.0);
+        let expired = Instant::now() - Duration::from_millis(SHAKE_MS as u64 + 50);
+        assert_eq!(shake_offset(Some(expired)), 0.0);
+        let active = Instant::now() - Duration::from_millis(30);
+        assert!(shake_offset(Some(active)).abs() <= 6.0);
+    }
+
+    #[test]
+    fn segment_slot_mirrors_only_when_rtl_and_not_ltr() {
+        assert_eq!(segment_slot(0, 2, false, false), 0.0);
+        assert_eq!(segment_slot(1, 2, false, false), 1.0);
+        assert_eq!(segment_slot(0, 2, true, false), 1.0);
+        assert_eq!(segment_slot(1, 2, true, false), 0.0);
+        // Language switch keeps LTR order even in Arabic UI.
+        assert_eq!(segment_slot(0, 2, true, true), 0.0);
+        assert_eq!(segment_slot(1, 2, true, true), 1.0);
+    }
+
+    #[test]
+    fn color_conversions_and_mixing() {
+        let c = color(0x6366f1);
+        assert!((c.r - 0x63 as f32 / 255.0).abs() < 1e-5);
+        assert!((c.g - 0x66 as f32 / 255.0).abs() < 1e-5);
+        assert!((c.b - 0xf1 as f32 / 255.0).abs() < 1e-5);
+        assert_eq!(c.a, 1.0);
+
+        // RGB -> BGR COLORREF
+        assert_eq!(colorref(0x112233), COLORREF(0x332211));
+        assert_eq!(mix(0x000000, 0xffffff, 0.0), 0x000000);
+        assert_eq!(mix(0x000000, 0xffffff, 1.0), 0xffffff);
+        assert_eq!(mix(0x000000, 0xfe8040, 0.5), 0x7f4020);
+    }
+}

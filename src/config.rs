@@ -32,6 +32,9 @@ pub struct Config {
     pub timer_total: Option<i64>,
     pub timer_name: String,
     pub recent_timers: Vec<RecentTimer>,
+    pub pomodoro_phase: Option<String>,
+    pub pomodoro_cycle: Option<u8>,
+    pub pomodoro_total: Option<u8>,
 }
 
 pub fn app_dir() -> PathBuf {
@@ -108,6 +111,14 @@ pub fn validate(raw: &Value) -> Config {
             }
         }
     }
+    let (pomodoro_phase, pomodoro_cycle, pomodoro_total) = match m.get("pomodoroPhase").and_then(Value::as_str) {
+        Some(p @ ("work" | "short_break" | "long_break")) => {
+            let total = as_int(m.get("pomodoroTotal"), 4, 1, 12) as u8;
+            let cycle = as_int(m.get("pomodoroCycle"), 1, 1, total as i64) as u8;
+            (Some(p.to_string()), Some(cycle), Some(total))
+        }
+        _ => (None, None, None),
+    };
     Config {
         default_minutes: minutes("defaultMinutes", 20),
         default_snooze_minutes: minutes("defaultSnoozeMinutes", 5),
@@ -127,6 +138,9 @@ pub fn validate(raw: &Value) -> Config {
             .take(NAME_MAX_CHARS)
             .collect(),
         recent_timers,
+        pomodoro_phase,
+        pomodoro_cycle,
+        pomodoro_total,
     }
 }
 
@@ -160,6 +174,9 @@ impl Config {
             "timerTotal": self.timer_total,
             "timerName": self.timer_name,
             "recentTimers": recent,
+            "pomodoroPhase": self.pomodoro_phase,
+            "pomodoroCycle": self.pomodoro_cycle,
+            "pomodoroTotal": self.pomodoro_total,
         })
     }
 }
@@ -532,5 +549,35 @@ mod tests {
         assert_eq!(c.recent_timers.len(), 3);
         // Round-trips cleanly through JSON and validate.
         assert_eq!(validate(&c.to_json()).recent_timers, c.recent_timers);
+    }
+
+    #[test]
+    fn pomodoro_fields_validate_and_round_trip() {
+        let valid = validate(&json!({
+            "pomodoroPhase": "short_break",
+            "pomodoroCycle": 2,
+            "pomodoroTotal": 4
+        }));
+        assert_eq!(valid.pomodoro_phase.as_deref(), Some("short_break"));
+        assert_eq!(valid.pomodoro_cycle, Some(2));
+        assert_eq!(valid.pomodoro_total, Some(4));
+        assert_eq!(validate(&valid.to_json()), valid);
+
+        // Cycle larger than total is clamped; unknown phase clears all Pomodoro fields.
+        let clamped = validate(&json!({
+            "pomodoroPhase": "work",
+            "pomodoroCycle": 99,
+            "pomodoroTotal": 4
+        }));
+        assert_eq!(clamped.pomodoro_cycle, Some(4));
+
+        let invalid = validate(&json!({
+            "pomodoroPhase": "bogus",
+            "pomodoroCycle": 2,
+            "pomodoroTotal": 4
+        }));
+        assert_eq!(invalid.pomodoro_phase, None);
+        assert_eq!(invalid.pomodoro_cycle, None);
+        assert_eq!(invalid.pomodoro_total, None);
     }
 }

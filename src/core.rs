@@ -1,8 +1,13 @@
 // Timer state machine, ported from TickTrayApp in main.py (v0.3.4).
 use crate::config::{Config, NAME_MAX_CHARS};
+use crate::i18n::tf;
 use std::time::{Duration, Instant, SystemTime};
 
 pub const QUICK_MINUTES: [i64; 4] = [5, 10, 25, 45];
+pub const POMODORO_WORK_MINUTES: i64 = 25;
+pub const POMODORO_SHORT_BREAK_MINUTES: i64 = 5;
+pub const POMODORO_LONG_BREAK_MINUTES: i64 = 15;
+pub const POMODORO_CYCLES: u8 = 4;
 const EXTEND_SECONDS: f64 = 300.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,6 +18,83 @@ pub enum State {
     Finished,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PomodoroPhase {
+    Work,
+    ShortBreak,
+    LongBreak,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pomodoro {
+    pub phase: PomodoroPhase,
+    pub cycle: u8,
+    pub total_cycles: u8,
+}
+
+impl Pomodoro {
+    pub fn start() -> Self {
+        Self { phase: PomodoroPhase::Work, cycle: 1, total_cycles: POMODORO_CYCLES }
+    }
+
+    pub fn minutes(self) -> i64 {
+        match self.phase {
+            PomodoroPhase::Work => POMODORO_WORK_MINUTES,
+            PomodoroPhase::ShortBreak => POMODORO_SHORT_BREAK_MINUTES,
+            PomodoroPhase::LongBreak => POMODORO_LONG_BREAK_MINUTES,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        let total = self.total_cycles.max(1);
+        match self.phase {
+            PomodoroPhase::Work if self.cycle >= total => {
+                Self { phase: PomodoroPhase::LongBreak, cycle: total, total_cycles: total }
+            }
+            PomodoroPhase::Work => {
+                Self { phase: PomodoroPhase::ShortBreak, cycle: self.cycle.clamp(1, total), total_cycles: total }
+            }
+            PomodoroPhase::ShortBreak => {
+                Self { phase: PomodoroPhase::Work, cycle: (self.cycle + 1).min(total), total_cycles: total }
+            }
+            PomodoroPhase::LongBreak => {
+                Self { phase: PomodoroPhase::Work, cycle: 1, total_cycles: total }
+            }
+        }
+    }
+
+    pub fn label(self) -> String {
+        let key = match self.phase {
+            PomodoroPhase::Work => "pomo_work",
+            PomodoroPhase::ShortBreak => "pomo_short_break",
+            PomodoroPhase::LongBreak => "pomo_long_break",
+        };
+        let n = self.cycle.to_string();
+        let total = self.total_cycles.to_string();
+        tf(key, &[("n", &n), ("total", &total)])
+    }
+
+    pub fn phase_key(self) -> &'static str {
+        match self.phase {
+            PomodoroPhase::Work => "work",
+            PomodoroPhase::ShortBreak => "short_break",
+            PomodoroPhase::LongBreak => "long_break",
+        }
+    }
+
+    pub fn from_config(phase: Option<&str>, cycle: Option<u8>, total: Option<u8>) -> Option<Self> {
+        let phase = match phase? {
+            "work" => PomodoroPhase::Work,
+            "short_break" => PomodoroPhase::ShortBreak,
+            "long_break" => PomodoroPhase::LongBreak,
+            _ => return None,
+        };
+        let total_cycles = total.unwrap_or(POMODORO_CYCLES).clamp(1, 12);
+        let cycle = cycle.unwrap_or(1).clamp(1, total_cycles);
+        Some(Self { phase, cycle, total_cycles })
+    }
+}
+
 pub struct Timer {
     pub state: State,
     pub total_seconds: f64,
@@ -20,6 +102,7 @@ pub struct Timer {
     deadline: Instant,
     paused_remaining: f64,
     pub finished_at: Option<f64>,
+    pub pomodoro: Option<Pomodoro>,
 }
 
 /// Captured state of an active timer so a silent replacement can be undone.
@@ -30,6 +113,7 @@ pub struct Snapshot {
     pub name: String,
     pub remaining_at_capture: f64,
     pub captured_at: Instant,
+    pub pomodoro: Option<Pomodoro>,
 }
 
 /// Wall-clock seconds since 1970, the unit of timerEndsAt.
@@ -50,6 +134,7 @@ impl Default for Timer {
             deadline: Instant::now(),
             paused_remaining: 0.0,
             finished_at: None,
+            pomodoro: None,
         }
     }
 }
@@ -77,6 +162,7 @@ impl Timer {
             name: self.name.clone(),
             remaining_at_capture: self.remaining(),
             captured_at: Instant::now(),
+            pomodoro: self.pomodoro,
         })
     }
 
@@ -85,6 +171,7 @@ impl Timer {
     pub fn restore_snapshot(&mut self, snap: Snapshot) -> bool {
         self.total_seconds = snap.total_seconds;
         self.name = snap.name;
+        self.pomodoro = snap.pomodoro;
         match snap.state {
             State::Paused => {
                 self.paused_remaining = snap.remaining_at_capture.max(0.0);
@@ -119,6 +206,24 @@ impl Timer {
         self.deadline = Instant::now() + secs(seconds);
         self.state = State::Running;
         self.finished_at = None;
+        self.pomodoro = None;
+    }
+
+    pub fn start_pomodoro(&mut self, cfg: &Config) {
+        self.run_pomodoro_phase(Pomodoro::start(), cfg);
+    }
+
+    pub fn advance_pomodoro(&mut self, cfg: &Config) -> bool {
+        let Some(cur) = self.pomodoro else { return false };
+        self.run_pomodoro_phase(cur.next(), cfg);
+        true
+    }
+
+    fn run_pomodoro_phase(&mut self, p: Pomodoro, cfg: &Config) {
+        let minutes = p.minutes().min(cfg.maximum_minutes).max(1);
+        let label = p.label();
+        self.start(minutes as f64 * 60.0, &label);
+        self.pomodoro = Some(p);
     }
 
     pub fn start_minutes(&mut self, minutes: i64, name: &str) {
@@ -184,6 +289,7 @@ impl Timer {
         self.state = State::Idle;
         self.name.clear();
         self.finished_at = None;
+        self.pomodoro = None;
     }
 
     /// Call on every tick; returns true once, when the timer just ran out.
@@ -231,6 +337,19 @@ impl Timer {
                 cfg.timer_name = String::new();
             }
         }
+        if self.state == State::Idle {
+            cfg.pomodoro_phase = None;
+            cfg.pomodoro_cycle = None;
+            cfg.pomodoro_total = None;
+        } else if let Some(p) = self.pomodoro {
+            cfg.pomodoro_phase = Some(p.phase_key().to_string());
+            cfg.pomodoro_cycle = Some(p.cycle);
+            cfg.pomodoro_total = Some(p.total_cycles);
+        } else {
+            cfg.pomodoro_phase = None;
+            cfg.pomodoro_cycle = None;
+            cfg.pomodoro_total = None;
+        }
     }
 
     /// Pick the timer back up from the config; ended while closed means Finished, silently.
@@ -251,6 +370,13 @@ impl Timer {
                 t.state = State::Finished;
                 t.finished_at = Some(end);
             }
+        }
+        if t.state != State::Idle {
+            t.pomodoro = Pomodoro::from_config(
+                cfg.pomodoro_phase.as_deref(),
+                cfg.pomodoro_cycle,
+                cfg.pomodoro_total,
+            );
         }
         t
     }
@@ -422,6 +548,7 @@ mod tests {
             name: "run".into(),
             remaining_at_capture: 100.0,
             captured_at: Instant::now() - Duration::from_secs(10),
+            pomodoro: None,
         };
         assert!(!t.restore_snapshot(snap_running));
         assert_eq!(t.state, State::Running);
@@ -435,9 +562,66 @@ mod tests {
             name: "done".into(),
             remaining_at_capture: 2.0,
             captured_at: Instant::now() - Duration::from_secs(5),
+            pomodoro: None,
         };
         assert!(t.restore_snapshot(snap_expired));
         assert_eq!(t.state, State::Finished);
         assert_eq!(t.name, "done");
+    }
+
+    #[test]
+    fn pomodoro_cycles_advance_persist_and_undo() {
+        let _guard = crate::i18n::LANG_LOCK.lock().unwrap();
+        crate::i18n::set_language("en");
+        let mut c = cfg();
+        let mut t = Timer::default();
+
+        t.start_pomodoro(&c);
+        assert_eq!(t.state, State::Running);
+        assert_eq!(t.pomodoro, Some(Pomodoro { phase: PomodoroPhase::Work, cycle: 1, total_cycles: 4 }));
+        assert_eq!(t.name, "Focus 1/4");
+        assert!(near(t.remaining(), 25.0 * 60.0));
+
+        // Full 4-cycle progression: W1 -> SB1 -> W2 -> SB2 -> W3 -> SB3 -> W4 -> LB4 -> W1.
+        let expected = [
+            (PomodoroPhase::ShortBreak, 1, 5, "Short break 1/4"),
+            (PomodoroPhase::Work, 2, 25, "Focus 2/4"),
+            (PomodoroPhase::ShortBreak, 2, 5, "Short break 2/4"),
+            (PomodoroPhase::Work, 3, 25, "Focus 3/4"),
+            (PomodoroPhase::ShortBreak, 3, 5, "Short break 3/4"),
+            (PomodoroPhase::Work, 4, 25, "Focus 4/4"),
+            (PomodoroPhase::LongBreak, 4, 15, "Long break 4/4"),
+            (PomodoroPhase::Work, 1, 25, "Focus 1/4"),
+        ];
+        for (phase, cycle, mins, label) in expected {
+            assert!(t.advance_pomodoro(&c));
+            assert_eq!(t.pomodoro, Some(Pomodoro { phase, cycle, total_cycles: 4 }));
+            assert_eq!(t.name, label);
+            assert!(near(t.remaining(), mins as f64 * 60.0));
+        }
+
+        // Persist and restore round-trip.
+        t.remember(&mut c);
+        assert_eq!(c.pomodoro_phase.as_deref(), Some("work"));
+        assert_eq!(c.pomodoro_cycle, Some(1));
+        assert_eq!(c.pomodoro_total, Some(4));
+        let restored = Timer::restore(&c);
+        assert_eq!(restored.pomodoro, t.pomodoro);
+        assert_eq!(restored.name, "Focus 1/4");
+
+        // Snapshot + undo preserves Pomodoro state when replaced by a regular timer.
+        let snap = t.snapshot().unwrap();
+        t.start_minutes(10, "tea");
+        assert_eq!(t.pomodoro, None);
+        assert!(!t.restore_snapshot(snap));
+        assert_eq!(t.pomodoro, Some(Pomodoro { phase: PomodoroPhase::Work, cycle: 1, total_cycles: 4 }));
+
+        // Stopping clears Pomodoro state and persisted fields.
+        t.stop();
+        assert_eq!(t.pomodoro, None);
+        t.remember(&mut c);
+        assert_eq!(c.pomodoro_phase, None);
+        assert_eq!(c.pomodoro_cycle, None);
+        assert_eq!(c.pomodoro_total, None);
     }
 }

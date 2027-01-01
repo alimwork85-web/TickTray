@@ -30,7 +30,6 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          rustup update stable --no-self-update
           cargo test --locked
           cargo build --release --locked
           # The file's version must match the tag, or Cargo.toml was not bumped.
@@ -43,12 +42,18 @@ jobs:
         if: env.SIGN_PFX != ''
         shell: pwsh
         run: |
-          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP/sign.pfx", [Convert]::FromBase64String($env:SIGN_PFX))
-          $pw = ConvertTo-SecureString $env:SIGN_PFX_PASSWORD -AsPlainText -Force
-          $cert = Get-PfxCertificate -FilePath "$env:RUNNER_TEMP/sign.pfx" -Password $pw
-          Set-AuthenticodeSignature target/release/TickTray.exe -Certificate $cert -HashAlgorithm SHA256 `
-            -TimestampServer http://timestamp.digicert.com | Format-List Status, StatusMessage
-          Remove-Item "$env:RUNNER_TEMP/sign.pfx"
+          $pfx = Join-Path $env:RUNNER_TEMP "sign.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX))
+            $pw = ConvertTo-SecureString $env:SIGN_PFX_PASSWORD -AsPlainText -Force
+            $cert = Get-PfxCertificate -FilePath $pfx -Password $pw
+            Set-AuthenticodeSignature target/release/TickTray.exe -Certificate $cert -HashAlgorithm SHA256 `
+              -TimestampServer http://timestamp.digicert.com | Format-List Status, StatusMessage
+          } finally {
+            if (Test-Path -LiteralPath $pfx) {
+              Remove-Item -LiteralPath $pfx -Force
+            }
+          }
 
       - name: Attach to the release
         shell: pwsh

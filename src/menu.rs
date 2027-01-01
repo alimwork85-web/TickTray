@@ -36,6 +36,8 @@ pub const SNOOZE: u32 = 6;
 pub const CANCEL: u32 = 7;
 pub const SETTINGS: u32 = 8;
 pub const QUIT: u32 = 9;
+pub const POMODORO: u32 = 10;
+pub const POMODORO_NEXT: u32 = 11;
 /// QUICK + index into core::QUICK_MINUTES.
 pub const QUICK: u32 = 100;
 /// RECENT + index into config.recent_timers.
@@ -414,5 +416,78 @@ unsafe extern "system" fn edge_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM, id:
             });
         }
         done
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn command_ids_are_unique_and_non_overlapping() {
+        let fixed = [
+            START_DEFAULT,
+            CUSTOM,
+            UNTIL,
+            PAUSE_RESUME,
+            EXTEND,
+            SNOOZE,
+            CANCEL,
+            SETTINGS,
+            QUIT,
+            POMODORO,
+            POMODORO_NEXT,
+        ];
+        let set: HashSet<u32> = fixed.into_iter().collect();
+        assert_eq!(set.len(), fixed.len());
+        assert!(fixed.iter().all(|&id| id > 0 && id < QUICK));
+        assert!(QUICK + crate::core::QUICK_MINUTES.len() as u32 <= RECENT);
+    }
+
+    #[test]
+    fn color_and_rgb_helpers() {
+        let c = color(0x23252f);
+        assert!((c.r - 0x23 as f32 / 255.0).abs() < 1e-5);
+        assert!((c.g - 0x25 as f32 / 255.0).abs() < 1e-5);
+        assert!((c.b - 0x2f as f32 / 255.0).abs() < 1e-5);
+        assert_eq!(c.a, 1.0);
+        assert_eq!(rgb(0x112233), COLORREF(0x332211));
+        let r = rect(1.0, 2.0, 3.0, 4.0);
+        assert_eq!((r.left, r.top, r.right, r.bottom), (1.0, 2.0, 3.0, 4.0));
+    }
+
+    #[test]
+    fn handle_ignores_non_menu_messages() {
+        assert!(handle(WM_PAINT, LPARAM(0)).is_none());
+        assert!(handle(WM_MEASUREITEM, LPARAM(0)).is_none()); // no active Look
+        assert!(handle(WM_DRAWITEM, LPARAM(0)).is_none());
+    }
+
+    #[test]
+    fn build_creates_nested_menu_and_tracks_rows() {
+        let entries = vec![
+            Entry::Item { id: START_DEFAULT, text: "Start".into(), glyph: '\u{E768}', enabled: true },
+            Entry::Sub {
+                text: "Quick".into(),
+                glyph: '\u{E945}',
+                items: vec![
+                    Entry::Item { id: QUICK, text: "5 min".into(), glyph: '\u{E916}', enabled: true },
+                ],
+            },
+            Entry::Separator,
+            Entry::Item { id: QUIT, text: "Quit".into(), glyph: '\u{E7E8}', enabled: true },
+        ];
+        let mut rows = Vec::new();
+        let hmenu = build(&entries, false, false, &mut rows).unwrap();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].text, "Start");
+        assert!(rows[1].sub);
+        assert_eq!(rows[2].text, "5 min");
+        assert_eq!(rows[3].text, "Quit");
+        unsafe {
+            assert_eq!(GetMenuItemCount(Some(hmenu)), 4);
+            let _ = DestroyMenu(hmenu);
+        }
     }
 }

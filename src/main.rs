@@ -134,6 +134,22 @@ impl App {
         self.start_timer(minutes as f64 * 60.0, name);
     }
 
+    fn start_pomodoro(&mut self) {
+        let prev = self.timer.snapshot();
+        self.timer.start_pomodoro(&self.config);
+        self.after_change();
+        if let Some(snap) = prev {
+            let prev_name = snap.name.clone();
+            let prev_rem = snap.remaining_at_capture;
+            self.undo = Some(snap);
+            defer(move || {
+                if with_app(|a| a.undo.is_some()) == Some(true) {
+                    pill::open_undo(&prev_name, prev_rem);
+                }
+            });
+        }
+    }
+
     fn clear_undo(&mut self) {
         self.undo = None;
     }
@@ -192,50 +208,7 @@ impl App {
 
     /// Icon and tooltip for the current state.
     fn refresh(&mut self) {
-        let (face, tip) = match self.timer.state {
-            State::Running => {
-                let rem = self.timer.remaining();
-                let total = self.timer.total_seconds;
-                let fraction = if total > 0.0 { rem / total } else { 0.0 };
-                // Whole degrees, so the icon is redrawn only when the arc visibly moves.
-                let fraction = (fraction * 360.0).floor() / 360.0;
-                let mut tip = format!("{}{}", i18n::LRM, icon::format_time(rem));
-                if !self.timer.name.is_empty() {
-                    tip = format!("{} {tip}", self.timer.name);
-                }
-                let face = if rem > 0.0 && (rem.ceil() as i64) <= 59 {
-                    Face::LastMinute(fraction as f32, icon::last_minute_label(rem))
-                } else {
-                    Face::Left(fraction as f32, icon::label(rem))
-                };
-                (face, tip)
-            }
-            State::Paused => {
-                let rem = self.timer.remaining();
-                let total = self.timer.total_seconds;
-                let fraction = if total > 0.0 { rem / total } else { 0.0 };
-                let fraction = (fraction * 360.0).floor() / 360.0;
-                let time = format!("{}{}", i18n::LRM, icon::format_time(rem));
-                let tip = if self.timer.name.is_empty() {
-                    tf("tip_paused", &[("time", &time)])
-                } else {
-                    tf("tip_paused_named", &[("name", &self.timer.name), ("time", &time)])
-                };
-                (Face::Paused(fraction as f32), tip)
-            }
-            State::Finished => {
-                let face = match self.pulse_started {
-                    Some(start) if start.elapsed() < Duration::from_secs(PULSE_SECS) => {
-                        let t = start.elapsed().as_secs_f32();
-                        let level = ((1.0 - (t * std::f32::consts::PI).cos()) * 0.5 * 8.0).round() as u8;
-                        if level > 0 { Face::DonePulse(level) } else { Face::Done }
-                    }
-                    _ => Face::Done,
-                };
-                (face, t("tip_done").to_string())
-            }
-            State::Idle => (Face::Idle, t("tip_idle").to_string()),
-        };
+        let (face, tip) = tray_visual(&self.timer, self.pulse_started);
         self.tray.set(face, &tip);
     }
 
@@ -261,7 +234,8 @@ impl App {
         self.tray.notify(&text);
         let snooze = self.config.default_snooze_minutes;
         let finished_at = self.timer.finished_at.unwrap_or_else(wall_now);
-        defer(move || pill::open(&name, snooze, finished_at));
+        let next_pomo = self.timer.pomodoro.map(|p| p.next().minutes().min(self.config.maximum_minutes).max(1));
+        defer(move || pill::open(&name, snooze, finished_at, next_pomo));
     }
 
     fn on_click(&mut self) {
@@ -287,53 +261,7 @@ impl App {
     }
 
     fn menu_entries(&self) -> Vec<Entry> {
-        let state = self.timer.state;
-        let active = self.timer.is_active();
-        let item = |id, text: String, glyph, enabled| Entry::Item { id, text, glyph, enabled };
-        let mut entries = vec![
-            item(menu::START_DEFAULT, tf("start_default", &[("mm", &minutes_text(self.config.default_minutes))]), '\u{E768}', true),
-            Entry::Sub {
-                text: t("quick").into(),
-                glyph: '\u{E945}',
-                items: QUICK_MINUTES
-                    .iter()
-                    .enumerate()
-                    .map(|(i, m)| item(menu::QUICK + i as u32, tf("quick_item", &[("mm", &minutes_text(*m))]), '\u{E916}', true))
-                    .collect(),
-            },
-            item(menu::CUSTOM, t("custom").into(), '\u{E70F}', true),
-            item(menu::UNTIL, t("until").into(), '\u{E823}', true),
-        ];
-        if !self.config.recent_timers.is_empty() {
-            entries.push(Entry::Separator);
-            for (i, rec) in self.config.recent_timers.iter().take(config::RECENT_MAX).enumerate() {
-                let mm = minutes_text(rec.minutes);
-                let label = if rec.name.is_empty() {
-                    mm
-                } else {
-                    tf("recent_item", &[("name", &rec.name), ("mm", &mm)])
-                };
-                entries.push(item(menu::RECENT + i as u32, label, '\u{E81C}', true));
-            }
-        }
-        entries.push(Entry::Separator);
-        let paused = state == State::Paused;
-        entries.push(item(
-            menu::PAUSE_RESUME,
-            t(if paused { "resume" } else { "pause" }).into(),
-            if paused { '\u{E768}' } else { '\u{E769}' },
-            active,
-        ));
-        entries.push(item(menu::EXTEND, t("extend5").into(), '\u{E710}', state != State::Idle));
-        if state == State::Finished {
-            let mm = minutes_text(self.config.default_snooze_minutes);
-            entries.push(item(menu::SNOOZE, tf("snooze", &[("mm", &mm)]), '\u{E708}', true));
-        }
-        entries.push(item(menu::CANCEL, t("cancel_timer").into(), '\u{E711}', state != State::Idle));
-        entries.push(Entry::Separator);
-        entries.push(item(menu::SETTINGS, t("settings_menu").into(), '\u{E713}', true));
-        entries.push(item(menu::QUIT, t("quit").into(), '\u{E7E8}', true));
-        entries
+        build_menu_entries(&self.timer, &self.config)
     }
 
     fn on_command(&mut self, cmd: u32) {
@@ -342,6 +270,15 @@ impl App {
                 let m = self.config.default_minutes;
                 self.start_minutes(m, "");
                 return;
+            }
+            menu::POMODORO => {
+                self.start_pomodoro();
+                return;
+            }
+            menu::POMODORO_NEXT => {
+                if !self.timer.advance_pomodoro(&self.config) {
+                    return;
+                }
             }
             menu::PAUSE_RESUME => self.timer.toggle_pause(),
             menu::EXTEND => {
@@ -370,6 +307,118 @@ impl App {
         }
         self.after_change();
     }
+}
+
+/// Pure helper computing the tray icon face and tooltip text for the current timer state.
+fn tray_visual(timer: &Timer, pulse_started: Option<Instant>) -> (Face, String) {
+    match timer.state {
+        State::Running => {
+            let rem = timer.remaining();
+            let total = timer.total_seconds;
+            let fraction = if total > 0.0 { rem / total } else { 0.0 };
+            // Whole degrees, so the icon is redrawn only when the arc visibly moves.
+            let fraction = (fraction * 360.0).floor() / 360.0;
+            let mut tip = format!("{}{}", i18n::LRM, icon::format_time(rem));
+            if !timer.name.is_empty() {
+                tip = format!("{} {tip}", timer.name);
+            }
+            let face = if rem > 0.0 && (rem.ceil() as i64) <= 59 {
+                Face::LastMinute(fraction as f32, icon::last_minute_label(rem))
+            } else {
+                Face::Left(fraction as f32, icon::label(rem))
+            };
+            (face, tip)
+        }
+        State::Paused => {
+            let rem = timer.remaining();
+            let total = timer.total_seconds;
+            let fraction = if total > 0.0 { rem / total } else { 0.0 };
+            let fraction = (fraction * 360.0).floor() / 360.0;
+            let time = format!("{}{}", i18n::LRM, icon::format_time(rem));
+            let tip = if timer.name.is_empty() {
+                tf("tip_paused", &[("time", &time)])
+            } else {
+                tf("tip_paused_named", &[("name", &timer.name), ("time", &time)])
+            };
+            (Face::Paused(fraction as f32), tip)
+        }
+        State::Finished => {
+            let face = match pulse_started {
+                Some(start) if start.elapsed() < Duration::from_secs(PULSE_SECS) => {
+                    let t = start.elapsed().as_secs_f32();
+                    let level = ((1.0 - (t * std::f32::consts::PI).cos()) * 0.5 * 8.0).round() as u8;
+                    if level > 0 { Face::DonePulse(level) } else { Face::Done }
+                }
+                _ => Face::Done,
+            };
+            (face, t("tip_done").to_string())
+        }
+        State::Idle => (Face::Idle, t("tip_idle").to_string()),
+    }
+}
+
+/// Pure helper building the tray menu entries for the given timer and config.
+fn build_menu_entries(timer: &Timer, cfg: &Config) -> Vec<Entry> {
+    let state = timer.state;
+    let active = timer.is_active();
+    let item = |id, text: String, glyph, enabled| Entry::Item { id, text, glyph, enabled };
+    let mut entries = vec![
+        item(menu::START_DEFAULT, tf("start_default", &[("mm", &minutes_text(cfg.default_minutes))]), '\u{E768}', true),
+        Entry::Sub {
+            text: t("quick").into(),
+            glyph: '\u{E945}',
+            items: QUICK_MINUTES
+                .iter()
+                .enumerate()
+                .map(|(i, m)| item(menu::QUICK + i as u32, tf("quick_item", &[("mm", &minutes_text(*m))]), '\u{E916}', true))
+                .collect(),
+        },
+        item(menu::POMODORO, t("pomodoro_menu").into(), '\u{E895}', true),
+        item(menu::CUSTOM, t("custom").into(), '\u{E70F}', true),
+        item(menu::UNTIL, t("until").into(), '\u{E823}', true),
+    ];
+    if !cfg.recent_timers.is_empty() {
+        entries.push(Entry::Separator);
+        for (i, rec) in cfg.recent_timers.iter().take(config::RECENT_MAX).enumerate() {
+            let mm = minutes_text(rec.minutes);
+            let label = if rec.name.is_empty() {
+                mm
+            } else {
+                tf("recent_item", &[("name", &rec.name), ("mm", &mm)])
+            };
+            entries.push(item(menu::RECENT + i as u32, label, '\u{E81C}', true));
+        }
+    }
+    entries.push(Entry::Separator);
+    if let Some(pomo) = timer.pomodoro
+        && state != State::Idle
+    {
+        let next = pomo.next();
+        let next_mm = minutes_text(next.minutes().min(cfg.maximum_minutes).max(1));
+        entries.push(item(
+            menu::POMODORO_NEXT,
+            tf("pomodoro_next", &[("phase", &next.label()), ("mm", &next_mm)]),
+            '\u{E893}',
+            true,
+        ));
+    }
+    let paused = state == State::Paused;
+    entries.push(item(
+        menu::PAUSE_RESUME,
+        t(if paused { "resume" } else { "pause" }).into(),
+        if paused { '\u{E768}' } else { '\u{E769}' },
+        active,
+    ));
+    entries.push(item(menu::EXTEND, t("extend5").into(), '\u{E710}', state != State::Idle));
+    if state == State::Finished {
+        let mm = minutes_text(cfg.default_snooze_minutes);
+        entries.push(item(menu::SNOOZE, tf("snooze", &[("mm", &mm)]), '\u{E708}', true));
+    }
+    entries.push(item(menu::CANCEL, t("cancel_timer").into(), '\u{E711}', state != State::Idle));
+    entries.push(Entry::Separator);
+    entries.push(item(menu::SETTINGS, t("settings_menu").into(), '\u{E713}', true));
+    entries.push(item(menu::QUIT, t("quit").into(), '\u{E7E8}', true));
+    entries
 }
 
 /// Runs `f` on the app, unless it is already borrowed (a nested message loop): then skips.
@@ -549,4 +598,116 @@ fn main() {
     }
     let _ = unsafe { UnregisterHotKey(Some(hwnd), HOTKEY_ID) };
     APP.with(|a| a.borrow_mut().take()); // removes the tray icon
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn item_by_id<'a>(entries: &'a [Entry], target: u32) -> Option<(&'a str, bool)> {
+        for e in entries {
+            match e {
+                Entry::Item { id, text, enabled, .. } if *id == target => return Some((text, *enabled)),
+                Entry::Sub { items, .. } => {
+                    if let Some(found) = item_by_id(items, target) {
+                        return Some(found);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn low_extracts_lower_16_bits() {
+        assert_eq!(low(0x1234_5678), 0x5678);
+        assert_eq!(low(0), 0);
+        assert_eq!(low(0xFFFF), 0xFFFF);
+    }
+
+    #[test]
+    fn menu_entries_reflect_timer_states_recents_and_pomodoro() {
+        let _guard = i18n::LANG_LOCK.lock().unwrap();
+        i18n::set_language("en");
+        let mut cfg = config::validate(&Value::Null);
+        cfg.default_minutes = 20;
+        cfg.default_snooze_minutes = 5;
+        cfg.record_recent(15.0 * 60.0, "Tea");
+
+        // Idle: Pause/Extend/Cancel disabled, Snooze and Pomodoro Next absent.
+        let mut timer = Timer::default();
+        let idle = build_menu_entries(&timer, &cfg);
+        assert_eq!(item_by_id(&idle, menu::START_DEFAULT), Some(("Start timer (20 min)", true)));
+        assert_eq!(item_by_id(&idle, menu::POMODORO), Some(("Pomodoro (25/5)", true)));
+        assert_eq!(item_by_id(&idle, menu::RECENT), Some(("Tea (15 min)", true)));
+        assert_eq!(item_by_id(&idle, menu::PAUSE_RESUME), Some(("Pause", false)));
+        assert_eq!(item_by_id(&idle, menu::EXTEND), Some(("+5 min", false)));
+        assert_eq!(item_by_id(&idle, menu::CANCEL), Some(("Cancel timer", false)));
+        assert_eq!(item_by_id(&idle, menu::SNOOZE), None);
+        assert_eq!(item_by_id(&idle, menu::POMODORO_NEXT), None);
+
+        // Running Pomodoro: Pause/Extend/Cancel enabled, Pomodoro Next points to Short break 1/4.
+        timer.start_pomodoro(&cfg);
+        let running = build_menu_entries(&timer, &cfg);
+        assert_eq!(item_by_id(&running, menu::PAUSE_RESUME), Some(("Pause", true)));
+        assert_eq!(item_by_id(&running, menu::EXTEND), Some(("+5 min", true)));
+        assert_eq!(item_by_id(&running, menu::CANCEL), Some(("Cancel timer", true)));
+        assert_eq!(
+            item_by_id(&running, menu::POMODORO_NEXT),
+            Some(("Next phase (Short break 1/4, 5 min)", true))
+        );
+
+        // Paused: Pause turns into Resume.
+        timer.toggle_pause();
+        let paused = build_menu_entries(&timer, &cfg);
+        assert_eq!(item_by_id(&paused, menu::PAUSE_RESUME), Some(("Resume", true)));
+
+        // Finished: Pause disabled, Snooze appears, Extend/Cancel stay enabled.
+        timer.state = State::Finished;
+        let finished = build_menu_entries(&timer, &cfg);
+        assert_eq!(item_by_id(&finished, menu::PAUSE_RESUME), Some(("Pause", false)));
+        assert_eq!(item_by_id(&finished, menu::SNOOZE), Some(("Snooze (5 min)", true)));
+        assert_eq!(item_by_id(&finished, menu::EXTEND), Some(("+5 min", true)));
+        assert_eq!(item_by_id(&finished, menu::CANCEL), Some(("Cancel timer", true)));
+    }
+
+    #[test]
+    fn tray_visual_maps_every_timer_state() {
+        let _guard = i18n::LANG_LOCK.lock().unwrap();
+        i18n::set_language("en");
+
+        let mut timer = Timer::default();
+        assert_eq!(tray_visual(&timer, None), (Face::Idle, "TickTray - Idle".into()));
+
+        // Running (> 1 min) -> Face::Left with timer name in tooltip.
+        timer.start(10.0 * 60.0, "Coffee");
+        let (face, tip) = tray_visual(&timer, None);
+        assert!(matches!(face, Face::Left(_, _)));
+        assert!(tip.starts_with("Coffee "));
+
+        // Running in last minute -> Face::LastMinute.
+        timer.start(30.0, "");
+        let (face, _) = tray_visual(&timer, None);
+        assert!(matches!(face, Face::LastMinute(_, _)));
+
+        // Paused -> Face::Paused with paused tooltip.
+        timer.toggle_pause();
+        let (face, tip) = tray_visual(&timer, None);
+        assert!(matches!(face, Face::Paused(_)));
+        assert!(tip.starts_with("Paused "));
+
+        // Finished without pulse -> Face::Done.
+        timer.state = State::Finished;
+        assert_eq!(tray_visual(&timer, None), (Face::Done, "TickTray - Time's up!".into()));
+
+        // Finished with expired pulse -> settles to Face::Done.
+        let expired = Instant::now() - Duration::from_secs(PULSE_SECS + 1);
+        assert_eq!(tray_visual(&timer, Some(expired)).0, Face::Done);
+
+        // Finished mid-pulse -> Face::DonePulse.
+        let mid = Instant::now() - Duration::from_millis(500);
+        assert!(matches!(tray_visual(&timer, Some(mid)).0, Face::DonePulse(_)));
+    }
 }

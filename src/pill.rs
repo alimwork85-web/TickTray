@@ -77,11 +77,13 @@ impl Content for UndoPill {
     }
 }
 
-/// Snooze, if the timer is still waiting at "time's up".
+/// Snooze (or advance to the next Pomodoro phase), if the timer is still waiting at "time's up".
 pub fn snooze() {
     crate::with_app(|app| {
         if app.timer.state == crate::core::State::Finished {
-            app.timer.snooze(&app.config);
+            if !app.timer.advance_pomodoro(&app.config) {
+                app.timer.snooze(&app.config);
+            }
             app.after_change();
         }
     });
@@ -92,13 +94,16 @@ fn open_hwnd() -> Option<HWND> {
 }
 
 /// Shows the pill for a finished timer, with completing-ring checkmark badge and live elapsed text.
-pub fn open(name: &str, snooze_minutes: i64, finished_at: f64) {
+pub fn open(name: &str, snooze_minutes: i64, finished_at: f64, next_pomodoro_minutes: Option<i64>) {
     if let Some(old) = open_hwnd() {
         card::close(old);
     }
     let title = if name.is_empty() { t("done").to_string() } else { name.to_string() };
     let sub = finished_ago_text((wall_now() - finished_at).max(0.0));
-    let snooze_text = tf("snooze", &[("mm", &minutes_text(snooze_minutes))]);
+    let primary_text = match next_pomodoro_minutes {
+        Some(next_m) => tf("pomo_next_btn", &[("mm", &minutes_text(next_m))]),
+        None => tf("snooze", &[("mm", &minutes_text(snooze_minutes))]),
+    };
     let spec = card::Spec { title: t("done"), width: W, height: H, scroll_top: 0.0, scroll_bottom: 0.0, toast: true };
     let build = |ui: &mut Ui| {
         let stop_w = 76.0;
@@ -110,7 +115,7 @@ pub fn open(name: &str, snooze_minutes: i64, finished_at: f64) {
         ui.check_badge(r(badge_x, (H - badge_s) / 2.0, badge_s, badge_s));
         ui.text(r(text_x, 15.0, text_w, 22.0), &title, 14.0, true, false);
         ui.add(SUB_TEXT, r(text_x, 38.0, text_w, 18.0), Kind::Text { text: sub, size: 11.5, bold: false, muted: true, center: false });
-        ui.button(SNOOZE, r(W - 14.0 - stop_w - 8.0 - snooze_w, (H - 36.0) / 2.0, snooze_w, 36.0), &snooze_text, true);
+        ui.button(SNOOZE, r(W - 14.0 - stop_w - 8.0 - snooze_w, (H - 36.0) / 2.0, snooze_w, 36.0), &primary_text, true);
         ui.button(STOP, r(W - 14.0 - stop_w, (H - 36.0) / 2.0, stop_w, 36.0), t("stop_alarm"), false);
         ui.set_tick(ELAPSED_UPDATE_MS);
     };

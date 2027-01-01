@@ -6,7 +6,7 @@
 
 **A tiny countdown timer that lives in your Windows system tray: one click to start, and it alerts you when time is up.**
 
-![version](https://img.shields.io/badge/version-0.5.0-6366f1) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-8b3dd6) ![license](https://img.shields.io/badge/license-MIT-22c55e) ![rust](https://img.shields.io/badge/Rust-2024-f74c00)
+![version](https://img.shields.io/badge/version-0.6.0-6366f1) ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-8b3dd6) ![license](https://img.shields.io/badge/license-MIT-22c55e) ![rust](https://img.shields.io/badge/Rust-2024-f74c00)
 
 **English** · [العربية](#العربية)
 
@@ -46,6 +46,11 @@ Sometimes all you need is a quick timer: coffee on the stove, a break between wo
 - 🧾 **Log and clear errors**: the log lives in `%APPDATA%\TickTray\TickTray.log`, with a clear message if TickTray cannot start or hits an unexpected error.
 - 🪟 **Short screens**: cards scroll (mouse wheel, touchpad, scroll bar, arrow keys, Page Up/Down, Home/End) while Save/Start stay visible; Tab reaches every field, toggle, the language switch and button: Space toggles, the arrows move the language switch, Enter and Esc work in the cards.
 - ⏳ **Accurate**: time is computed from a fixed deadline, so it does not drift over long durations.
+
+## What's new in 0.6.0
+
+- **Pomodoro cycles (25/5)**: start a 4-cycle Pomodoro session directly from the tray menu (25 min focus, 5 min short breaks, 15 min long break after cycle 4), advance to the next phase from the menu or the completion pill, and persist across restarts.
+- **Reproducible builds & safer signing**: pinned Rust toolchain via `rust-toolchain.toml`, temporary signing certificate cleanup inside `try/finally` in `release.yml`, and expanded unit test coverage across `card.rs`, `menu.rs`, `main.rs`, `core.rs`, and `config.rs`.
 
 ## What's new in 0.5.0
 
@@ -154,6 +159,11 @@ Released under the [MIT License](LICENSE): free to use, modify and share.
 - 🧾 **سجل ورسائل واضحة**: السجل في `%APPDATA%\TickTray\TickTray.log`، مع رسالة واضحة إذا تعذّر تشغيل TickTray أو حدث خطأ غير متوقع.
 - 🪟 **الشاشات القصيرة**: تُمرَّر البطاقات (عجلة الفأرة، لوحة اللمس، شريط التمرير، الأسهم، Page Up/Down، Home/End) مع بقاء «حفظ» و«ابدأ» ظاهرين دائماً، ويصل Tab إلى كل حقل ومفتاح ومبدّل اللغة وزر: المسافة تبدّل المفتاح، والأسهم تحرّك مبدّل اللغة، وEnter وEsc يعملان في البطاقات.
 - ⏳ **دقيق**: يحسب الوقت من موعد انتهاء ثابت، فلا يتراكم عليه انحراف مع طول المدة.
+
+## الجديد في 0.6.0
+
+- **دورات بومودورو (25/5)**: ابدأ جلسة بومودورو من 4 دورات مباشرة من القائمة (25 دقيقة تركيز، 5 دقائق استراحة قصيرة، و15 دقيقة استراحة طويلة بعد الدورة الرابعة)، وانتقل للمرحلة التالية من القائمة أو بطاقة الانتهاء، مع الحفظ عبر إعادة التشغيل.
+- **قابلية تكرار البناء وتوقيع أكثر أمانًا**: تثبيت نسخة Rust عبر `rust-toolchain.toml`، وحذف شهادة التوقيع المؤقتة داخل `try/finally` في `release.yml`، وتوسيع الاختبارات لتشمل `card.rs` و`menu.rs` و`main.rs` و`core.rs` و`config.rs`.
 
 ## الجديد في 0.5.0
 

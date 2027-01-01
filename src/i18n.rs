@@ -76,6 +76,13 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("preview_tomorrow", "ينتهي غدًا {time}، بعد {dur}", "Ends tomorrow {time}, in {dur}"),
     ("less_than_min", "أقل من دقيقة", "less than 1 min"),
     ("recent_item", "{name} ({mm})", "{name} ({mm})"),
+    // pomodoro cycles
+    ("pomodoro_menu", "بومودورو (25/5)", "Pomodoro (25/5)"),
+    ("pomodoro_next", "المرحلة التالية ({phase}، {mm})", "Next phase ({phase}, {mm})"),
+    ("pomo_work", "تركيز {n}/{total}", "Focus {n}/{total}"),
+    ("pomo_short_break", "استراحة قصيرة {n}/{total}", "Short break {n}/{total}"),
+    ("pomo_long_break", "استراحة طويلة {n}/{total}", "Long break {n}/{total}"),
+    ("pomo_next_btn", "التالي ({mm})", "Next ({mm})"),
 ];
 
 /// True while the UI language is Arabic.
